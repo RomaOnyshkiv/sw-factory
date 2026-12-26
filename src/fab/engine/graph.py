@@ -22,6 +22,7 @@ Rules that keep resume safe:
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, Literal, TypedDict, cast
 
@@ -48,6 +49,8 @@ from fab.engine.results import (
     StageFailed,
     Stages,
 )
+
+log = logging.getLogger("fab.engine")
 
 APPROVE = "approve"
 REJECT = "reject"
@@ -169,6 +172,8 @@ class Engine:
         await self.repos.tasks.transition(
             task_id, task.status, Status.CANCELLED, run_id=task.current_run_id
         )
+        if task.current_run_id is not None:
+            await self._cleanup(task_id, task.current_run_id)
 
     # --- helpers ------------------------------------------------------------------------------
 
@@ -206,6 +211,15 @@ class Engine:
                 return
             await self.repos.runs.end_stage(run_id, last.stage, StageOutcome.SUCCEEDED)
         await self.repos.runs.start_stage(run_id, stage)
+
+    async def _cleanup(self, task_id: str, run_id: str) -> str | None:
+        """Release the run's workspace; a failure here is reported, never raised."""
+        try:
+            await self.stages.cleanup(StageContext(task_id=task_id, run_id=run_id))
+        except Exception as exc:  # noqa: BLE001 - cleanup must not hide the real outcome
+            log.warning("cleanup of run %s failed: %s", run_id, exc)
+            return str(exc)
+        return None
 
     async def _close_open_stage(self, run_id: str, outcome: StageOutcome) -> None:
         run = await self.repos.runs.get(run_id)
@@ -350,6 +364,8 @@ class Engine:
     async def _fail(self, state: RunState) -> RunState:
         error = state.get("error") or "run failed"
         await self._close_open_stage(state["run_id"], StageOutcome.FAILED)
+        if problem := await self._cleanup(state["task_id"], state["run_id"]):
+            error = f"{error} (cleanup failed: {problem})"
         await self.repos.runs.update(state["run_id"], error=error)
         await self._enter(state, Status.FAILED)
         return {"route": "end"}

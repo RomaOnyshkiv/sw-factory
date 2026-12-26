@@ -20,6 +20,7 @@ class ScriptedStages:
     fix_results: list[Done | NeedInput | NeedScopeApproval] = field(default_factory=list)
     deliver_results: list[Done] = field(default_factory=lambda: [Done("delivered")])
     calls: dict[str, list[StageContext]] = field(default_factory=lambda: defaultdict(list))
+    cleanup_error: Exception | None = None
 
     def _next(self, stage: str, results: list[Result], ctx: StageContext) -> Result:
         self.calls[stage].append(ctx)
@@ -41,3 +42,8 @@ class ScriptedStages:
 
     async def deliver(self, ctx: StageContext) -> Done:
         return self._next("deliver", self.deliver_results, ctx)  # type: ignore[arg-type, return-value]
+
+    async def cleanup(self, ctx: StageContext) -> None:
+        self.calls["cleanup"].append(ctx)
+        if self.cleanup_error is not None:
+            raise self.cleanup_error

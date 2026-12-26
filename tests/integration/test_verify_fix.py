@@ -7,6 +7,7 @@ The ``toy`` stack's checks are tiny scripts the fake goose writes: ``app.py`` mu
 
 from __future__ import annotations
 
+import shutil
 import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -122,10 +123,15 @@ def build_turn(
     return turn
 
 
-def propose(in_scope: bool = True, **expect: Any) -> dict[str, Any]:
-    signal = {"in_scope": in_scope, "files": ["app.py"], "reason": "add() is off by one"}
+def propose(in_scope: bool = True, files: list[str] | None = None, **expect: Any) -> dict[str, Any]:
+    files = files or ["app.py", "integ_check.py", "tests/"]
+    signal = {"in_scope": in_scope, "files": files, "reason": "add() is off by one"}
     if not in_scope:
-        signal = {"in_scope": False, "files": ["pyproject.toml"], "reason": "needs numpy"}
+        signal = {
+            "in_scope": False,
+            "files": ["pyproject.toml", "./integ_check.py"],
+            "reason": "needs numpy",
+        }
     turn: dict[str, Any] = {"write": {".fab/fix_proposal.json": signal}}
     if expect:
         turn["expect"] = expect
@@ -301,7 +307,7 @@ async def test_passes_on_the_second_attempt(make_harness: Any) -> None:
 
     _, out = await h.run()
 
-    assert out.status is Status.COMPLETED
+    assert out.status is Status.COMPLETED, (await h.repos.runs.get(out.run_id)).error
     first, second = h.prompts("fix")
     assert "FAIL: integration add returned 6, expected 5" in first
     assert "### integration: integration (exit 1)" in first
@@ -312,7 +318,8 @@ async def test_passes_on_the_second_attempt(make_harness: Any) -> None:
     run = await h.repos.runs.get(out.run_id)
     assert run.fix_attempts == 1
     [proposal] = run.fix_proposals
-    assert (proposal.attempt, proposal.in_scope, proposal.files) == (1, True, ["app.py"])
+    assert (proposal.attempt, proposal.in_scope) == (1, True)
+    assert proposal.files == ["app.py", "integ_check.py", "tests/"]
     assert not proposal.approved
     history = [(r.stage, r.outcome) for r in run.stage_history]
     assert history[-4:] == [
@@ -538,3 +545,99 @@ async def test_pending_proposal_is_asked_again_not_applied(make_harness: Any) ->
     assert "Reason: needs numpy" in result.proposal
     assert result.proposal.endswith("x" * 10 + "\n…")  # long reports are cut for the human
     assert len(h.turns("fix")) == 1
+
+
+# --- file check: every changed file needs an accepted proposal ---------------------------------
+
+
+async def test_undeclared_change_is_reverted(make_harness: Any) -> None:
+    h: Harness = make_harness()
+    h.goose.set_turns(
+        plan_turn(),
+        build_turn(integ=False),
+        propose(files=["integ_check.py"]),
+        apply(write={"README.md": "# docs\n", "lib/__pycache__/x.pyc": "noise"}),
+        fix_done(prompt_contains="not in your accepted proposal") | {"delete": ["README.md"]},
+    )
+
+    _, out = await h.run()
+
+    assert out.status is Status.COMPLETED, (await h.repos.runs.get(out.run_id)).error
+    prompt = h.prompts("fix")[-1]
+    assert "- `README.md`" in prompt
+    assert "pyc" not in prompt and "app.py" not in prompt  # noise and unchanged files ignored
+    run = await h.repos.runs.get(out.run_id)
+    assert set(run.fix_trees) == {"1"}
+
+
+async def test_undeclared_change_can_be_proposed_in_scope(make_harness: Any) -> None:
+    h: Harness = make_harness()
+    h.goose.set_turns(
+        plan_turn(),
+        build_turn(integ=False),
+        propose(files=["./integ_check.py"]),
+        apply(write={"docs/usage.md": "use add()\n"}),
+        propose(files=["docs/"], prompt_contains="- `docs/usage.md`"),
+        fix_done(prompt_contains="Apply it now"),
+    )
+
+    _, out = await h.run()
+
+    assert out.status is Status.COMPLETED, (await h.repos.runs.get(out.run_id)).error
+    run = await h.repos.runs.get(out.run_id)
+    assert [p.files for p in run.fix_proposals] == [["./integ_check.py"], ["docs/"]]
+
+
+async def test_undeclared_out_of_scope_change_needs_the_human(make_harness: Any) -> None:
+    h: Harness = make_harness()
+    h.goose.set_turns(
+        plan_turn(),
+        build_turn(integ=False),
+        propose(files=["integ_check.py"]),
+        apply(write={"pyproject.toml": "[project]\n"}),
+        propose(in_scope=False, prompt_contains="- `pyproject.toml`"),
+    )
+
+    task, out = await h.run()
+    assert out.status is Status.AWAITING_APPROVAL
+    assert out.interaction is not None
+    assert out.interaction.kind is InteractionKind.SCOPE_EXPANSION
+
+    out = await h.engine.decide(task.id, approved=False, by="roma")
+
+    assert out.status is Status.FAILED
+
+
+async def test_edits_made_while_proposing_are_checked_too(make_harness: Any) -> None:
+    h: Harness = make_harness()
+    sneaky = propose(files=["integ_check.py"])
+    sneaky["write"]["secret_feature.py"] = "x = 1\n"  # edited before any proposal was accepted
+    h.goose.set_turns(
+        plan_turn(),
+        build_turn(integ=False),
+        sneaky,
+        apply(),
+        fix_done(prompt_contains="- `secret_feature.py`") | {"delete": ["secret_feature.py"]},
+    )
+
+    _, out = await h.run()
+
+    assert out.status is Status.COMPLETED, (await h.repos.runs.get(out.run_id)).error
+
+
+async def test_lost_git_metadata_fails_the_fix_clearly(make_harness: Any, tmp_path: Path) -> None:
+    h: Harness = make_harness()
+    h.goose.set_turns(plan_turn(), build_turn(integ=False), propose(in_scope=False), apply())
+    task, out = await h.run()
+    assert out.status is Status.AWAITING_APPROVAL
+    run = await h.repos.runs.get(out.run_id)
+    assert run.workspace_path is not None
+    shutil.rmtree(Path(run.workspace_path) / ".git")
+
+    ctx = StageContext(task_id=task.id, run_id=out.run_id, fix_attempt=2, verify_report="r")
+    with pytest.raises(StageFailed, match="cannot track the fix's changes"):
+        await h.fix(ctx)  # a new attempt cannot take its starting snapshot
+
+    out = await h.engine.decide(task.id, approved=True, by="roma")  # apply, then the file check
+    error = (await h.repos.runs.get(out.run_id)).error
+    assert error is not None and error.startswith("fix failed: cannot track the fix's changes")

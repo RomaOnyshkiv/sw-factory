@@ -84,6 +84,11 @@ plus any extra commands the project declares itself (e.g. `package.json` scripts
     If their working tree has uncommitted changes, the branch is based on `HEAD` and the user is warned.
   - The path is not a git repo: `git init`, commit the existing files as a `baseline` commit on `main`, then branch.
   - The path is empty or doesn't exist: create it, then proceed as above.
+  - The worktree lives in `FAB_WORKSPACE_ROOT/<task>/<run>` and is removed when the run ends. A delivered branch
+    stays. An undelivered run (failed or cancelled) saves its work as `<run>.patch` (a run artifact) and deletes its
+    branch, which only ever holds fab's delivery commit. A taken branch name gets a `_2`, `_3`, … suffix. A path
+    inside a repository (not its root) and a repository without commits are refused.
+  - The commit uses the repository's own author identity (fallback `fab <fab@localhost>`) and the user's hooks.
 - **Jira source:** comment on the ticket with the plan summary at approval and the PR link at
   delivery, and move the ticket's status (configurable status names, e.g. `In Progress` at BUILD start and `In Review` at PR).
 
@@ -190,6 +195,11 @@ These are the stacks of the *generated* software, not of the fabric itself. Each
   Each fix attempt is two steps: a *propose* turn (no edits), then an *apply* turn once the proposal is accepted.
   Proposals are stored on the run in MongoDB, so goose cannot approve its own proposal. A `stage_done` without
   an accepted proposal gets one corrective turn; a second one fails the run.
+- **File check:** when a fix attempt starts, the fabric stores the workspace's git tree id on the run (a private
+  index, so neither the index nor any ref changes). When goose reports the fix done, every file changed since then
+  must be covered by an accepted proposal of that attempt (a listed file or directory). Otherwise goose must revert
+  the undeclared files or propose them, so out-of-scope edits still need the human. Build noise (`__pycache__`,
+  `.venv`, `node_modules`, tool caches) never counts as a change and is never committed.
 - **Test guard:** at the start of BUILD the fabric records which files hold tests, with their test and skip-marker
   counts (regexes per language, `.fab/test_baseline.json`). At every BUILD gate and every VERIFY, a deleted
   test file, fewer tests in a file, or new `skip`/`ignore`/`only` markers fail the gate like a failing check.
@@ -260,6 +270,7 @@ runs:   { _id: "r_x3p0k7ad", task_id, attempt_no (>=1), fix_attempts,
           checks: [{name, kind: build|unit|integration|e2e|static|hil, command: [argv...], exit_code, duration_s, log_tail}],
           artifacts: [{name, path, sha256, size}],          # firmware binaries etc.
           fix_proposals: [{attempt, in_scope, files, reason, approved, created_at}],  # FIX scope check
+          fix_trees: {<attempt>: <git tree id>},  base_commit,       # FIX file check, branch base
           workspace_path, goose_sessions: [..], error }
 interactions: { _id: "i_...", task_id, run_id, kind: clarification|plan_approval|scope_expansion|hil_flash,
                 stage,            # the stage that asked; the answer resumes it

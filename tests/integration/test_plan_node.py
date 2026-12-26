@@ -19,7 +19,7 @@ from fab.engine.graph import Engine
 from fab.engine.nodes.intake import Intake
 from fab.engine.nodes.plan import PlanStage
 from fab.engine.results import Done, NeedInput, StageContext
-from fab.engine.workspace import ScratchWorkspaces, run_dir
+from fab.engine.workspace import ScratchWorkspaces, Workspace, run_dir
 from fab.goose.executor import LocalGooseExecutor
 from fab.integrations.sources import SourceLoader
 from fab.stacks.base import DoctorReport, StackProfile
@@ -87,11 +87,11 @@ class SampleWorkspaces(ScratchWorkspaces):
         super().__init__(root)
         self.sample = sample
 
-    async def prepare(self, task: Task, run: Run) -> Path:
+    async def prepare(self, task: Task, run: Run, *, title: str) -> Workspace:
         path = run_dir(self.root, task.id, run.id)
         if not path.exists():
             shutil.copytree(self.sample, path)
-        return await super().prepare(task, run)
+        return await super().prepare(task, run, title=title)
 
 
 @pytest.fixture

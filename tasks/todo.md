@@ -84,7 +84,7 @@
   - Verify: `uv run pytest tests/integration/test_verify_fix.py` (scenarios: pass first time, pass on the 2nd attempt, exhaust 3, exhaust at a custom 5, scope deny, test deletion)
   - Deps: T10 · Files: `src/fab/engine/nodes/verify.py`, `src/fab/engine/nodes/fix.py`, `src/fab/engine/prompts/fix.md.j2`, `src/fab/engine/test_guard.py`, tests
 
-- [ ] **T12: Local delivery (worktree)** (M)
+- [x] **T12: Local delivery (worktree)** (M)
   - Acceptance: an existing repo gets a `git worktree` on `feature/…` and the user's checkout stays untouched (SC-18), with a warning if it has uncommitted changes; a non-repo path gets `git init` plus a `baseline` commit on `main`, then the branch; an empty or missing path is created. A run only works in its own worktree, and the worktree is cleaned up afterwards (the branch stays).
   - Verify: `uv run pytest tests/integration/test_local_delivery.py`
   - Deps: T11 · Files: `src/fab/integrations/git.py`, `src/fab/engine/nodes/deliver.py`, `src/fab/engine/workspace.py`, tests

@@ -282,6 +282,10 @@ class Run(_Model):
     workspace_path: PurePosixPath | None = None
     goose_sessions: list[str] = Field(default_factory=list)
     fix_proposals: list[FixProposalRecord] = Field(default_factory=list)
+    fix_trees: dict[str, str] = Field(default_factory=dict)
+    """Fix attempt number -> git tree id of the workspace when the attempt began (file check)."""
+    base_commit: str | None = None
+    """Commit the run's feature branch was created from."""
     error: str | None = None
     created_at: AwareDatetime
 

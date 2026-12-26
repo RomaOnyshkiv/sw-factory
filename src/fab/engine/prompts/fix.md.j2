@@ -16,6 +16,15 @@ Your proposal stays within the approved plan.
 
 Change only the files you listed. If the fix needs more than that, do not edit them: write a new
 `fix_proposal.json` instead. Run the checks that failed yourself, then finish the turn.
+{%- elif mode == "undeclared" -%}
+You changed files that are not in your accepted proposal:
+{% for file in files %}
+- `{{ file }}`
+{%- endfor %}
+
+Either revert these changes, or do not edit anything now and write a new `fix_proposal.json`
+that also lists them (with `in_scope` set honestly: the human decides on out-of-scope changes).
+Then finish the turn.
 {%- elif mode == "correct" -%}
 You finished without a fix proposal. Every fix needs `fix_proposal.json` first. Write it now for
 the changes you made or still intend to make, and do not edit anything else in this turn.

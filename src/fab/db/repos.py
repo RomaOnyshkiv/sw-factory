@@ -246,6 +246,20 @@ class RunRepo(_Repo):
         if result.matched_count == 0:
             raise NotFound("run", run_id)
 
+    async def set_fix_tree(self, run_id: str, attempt: int, tree: str) -> str:
+        """Record the tree at the start of fix attempt ``attempt`` once; return the stored one."""
+        key = f"fix_trees.{attempt}"
+        doc = await self.col.find_one_and_update(
+            {"_id": run_id, key: {"$exists": False}},
+            {"$set": {key: tree}},
+            projection={"fix_trees": 1},
+            return_document=ReturnDocument.AFTER,
+        )
+        if doc is None:
+            run = await self.get(run_id)  # raises NotFound for a missing run
+            return run.fix_trees[str(attempt)]
+        return str(doc["fix_trees"][str(attempt)])
+
     async def add_goose_session(self, run_id: str, session: str) -> None:
         """Remember a goose session name (idempotent), so the next turn can ``--resume`` it."""
         result = await self.col.update_one(

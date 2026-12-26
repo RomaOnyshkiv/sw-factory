@@ -165,6 +165,7 @@ class PlanStage:
         lines = [f"Stack: {stack}"]
         if done.stack and done.stack != stack:
             lines.append(f"(goose suggested {done.stack}; the forced stack {stack} is kept)")
+        lines += [f"Warning: {warning}" for warning in intake.warnings]
         lines += [
             "",
             done.summary,
