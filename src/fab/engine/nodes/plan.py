@@ -14,8 +14,8 @@ from pathlib import Path
 
 from fab.db.repos import Repos
 from fab.domain.models import Stage
+from fab.engine.nodes.common import done_or_questions, goose_turn, session_name
 from fab.engine.nodes.intake import Intake, IntakeResult
-from fab.engine.nodes.turns import goose_turn, session_name
 from fab.engine.prompting import render
 from fab.engine.results import Done, NeedInput, StageContext, StageFailed
 from fab.goose.executor import GooseExecutor
@@ -113,7 +113,7 @@ class PlanStage:
     async def _turn(
         self, run_id: str, workspace: Path, prompt: PlanPrompt
     ) -> Questions | StageDone:
-        return await goose_turn(
+        signal = await goose_turn(
             self.repos,
             self.executor,
             run_id=run_id,
@@ -122,6 +122,7 @@ class PlanStage:
             prompt=prompt.render(),
             resume=prompt.resume,
         )
+        return done_or_questions(signal, Stage.PLAN)
 
     def _stack_context(self, stack: str | None) -> str | None:
         if stack is None:

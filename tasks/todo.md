@@ -79,7 +79,7 @@
   - Verify: `uv run pytest tests/integration/test_build_node.py`
   - Deps: T9 · Files: `src/fab/engine/nodes/build.py`, `src/fab/engine/prompts/build.md.j2`, tests
 
-- [ ] **T11: VERIFY + FIX loop** (M)
+- [x] **T11: VERIFY + FIX loop** (M)
   - Acceptance: every profile check runs (unit, integration, e2e, static) and is recorded on the run; on failure, FIX needs a `fix_proposal.json` first, and `in_scope=false` raises a `scope_expansion` interrupt (approve continues, deny fails the run); the loop stops at `FAB_MAX_FIX_ATTEMPTS` with `failed`; deleted or skipped tests are detected and count as a failure.
   - Verify: `uv run pytest tests/integration/test_verify_fix.py` (scenarios: pass first time, pass on the 2nd attempt, exhaust 3, exhaust at a custom 5, scope deny, test deletion)
   - Deps: T10 · Files: `src/fab/engine/nodes/verify.py`, `src/fab/engine/nodes/fix.py`, `src/fab/engine/prompts/fix.md.j2`, `src/fab/engine/test_guard.py`, tests

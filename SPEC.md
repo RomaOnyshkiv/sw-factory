@@ -187,6 +187,13 @@ These are the stacks of the *generated* software, not of the fabric itself. Each
   (`awaiting_input`). Answers are fed back by resuming the same goose session.
 - **Scope check:** in FIX, goose must write `.fab/fix_proposal.json` (`{in_scope: bool, files, reason}`)
   before it edits anything. If `in_scope=false`, the fabric interrupts for permission.
+  Each fix attempt is two steps: a *propose* turn (no edits), then an *apply* turn once the proposal is accepted.
+  Proposals are stored on the run in MongoDB, so goose cannot approve its own proposal. A `stage_done` without
+  an accepted proposal gets one corrective turn; a second one fails the run.
+- **Test guard:** at the start of BUILD the fabric records which files hold tests, with their test and skip-marker
+  counts (regexes per language, `.fab/test_baseline.json`). At every BUILD gate and every VERIFY, a deleted
+  test file, fewer tests in a file, or new `skip`/`ignore`/`only` markers fail the gate like a failing check.
+  A clean check updates the baseline, so tests added later are protected too.
 
 ### 3a. Stack profiles (extensibility)
 Each target stack is one module in `src/fab/stacks/` implementing a `StackProfile` protocol:
@@ -252,6 +259,7 @@ runs:   { _id: "r_x3p0k7ad", task_id, attempt_no (>=1), fix_attempts,
                            started_at, ended_at}],
           checks: [{name, kind: build|unit|integration|e2e|static|hil, command: [argv...], exit_code, duration_s, log_tail}],
           artifacts: [{name, path, sha256, size}],          # firmware binaries etc.
+          fix_proposals: [{attempt, in_scope, files, reason, approved, created_at}],  # FIX scope check
           workspace_path, goose_sessions: [..], error }
 interactions: { _id: "i_...", task_id, run_id, kind: clarification|plan_approval|scope_expansion|hil_flash,
                 stage,            # the stage that asked; the answer resumes it

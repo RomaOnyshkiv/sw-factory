@@ -2,12 +2,13 @@
 
 One goose session per run is used for building (``fab-<run>-build``). After goose reports the
 build done, the fabric runs the stack profile's ``build`` and ``unit`` checks and records them on
-the run. If one fails, goose gets the report in the same session, and each such retry counts
-toward the run's ``fix_attempts`` (the same budget VERIFY/FIX uses). BUILD hands over to VERIFY
-only when the checks pass; when the budget runs out the run fails.
+the run, and the test guard checks that no test was deleted or skipped. If either fails, goose
+gets the report in the same session, and each such retry counts toward the run's
+``fix_attempts`` (the same budget VERIFY/FIX uses). BUILD hands over to VERIFY only when the gate
+passes; when the budget runs out the run fails.
 
 Goose may ask questions at any turn, including a fix turn: the stage then pauses and, once the
-human answers, resumes the session and runs the checks again.
+human answers, resumes the session and runs the gate again.
 """
 
 from __future__ import annotations
@@ -19,10 +20,18 @@ from pathlib import Path
 
 from fab.db.repos import Repos
 from fab.domain.enums import CheckKind
-from fab.domain.models import Check, Run, Stage, Task
-from fab.engine.checks import CheckRunner, LocalCheckRunner, run_all, summarize
+from fab.domain.models import Check, Stage
+from fab.engine import test_guard
+from fab.engine.checks import CheckRunner, LocalCheckRunner, run_all
+from fab.engine.nodes.common import (
+    done_or_questions,
+    failure_report,
+    goose_turn,
+    session_name,
+    stack_of,
+    workspace_of,
+)
 from fab.engine.nodes.intake import Intake
-from fab.engine.nodes.turns import goose_turn, session_name
 from fab.engine.prompting import render
 from fab.engine.results import Done, NeedInput, StageContext, StageFailed
 from fab.goose.executor import GooseExecutor
@@ -78,8 +87,8 @@ class BuildStage:
     async def __call__(self, ctx: StageContext) -> Done | NeedInput:
         task = await self.repos.tasks.get(ctx.task_id)
         run = await self.repos.runs.get(ctx.run_id)
-        workspace = _workspace(run)
-        stack = _stack(task)
+        workspace = workspace_of(run)
+        stack = stack_of(task)
         profile = self.intake.require_stack(stack)
 
         resumed = session_name(run.id, Stage.BUILD) in run.goose_sessions
@@ -88,6 +97,8 @@ class BuildStage:
         elif resumed:  # node re-run after a crash: goose keeps its context
             prompt = BuildPrompt(mode="continue", resume=True, stack=stack)
         else:
+            # the tests as they are before goose edits anything: none may be lost from here on
+            await asyncio.to_thread(test_guard.ensure_baseline, workspace)
             prompt = BuildPrompt(
                 mode="initial", resume=False, stack=stack, stack_context=profile.prompt_context()
             )
@@ -97,9 +108,10 @@ class BuildStage:
             if isinstance(signal, Questions):
                 return NeedInput(signal.questions)
             checks = await self._gate(run.id, profile, workspace)
-            if all(check.passed for check in checks):
+            problems = await asyncio.to_thread(test_guard.check, workspace)
+            if all(check.passed for check in checks) and not problems:
                 return Done(_summary(signal, checks))
-            report = summarize(checks)
+            report = failure_report(checks, problems)
             attempt = await self.repos.runs.increment_fix_attempts(run.id)
             if attempt > self.max_fix_attempts:
                 raise StageFailed(
@@ -121,7 +133,7 @@ class BuildStage:
     async def _turn(
         self, run_id: str, workspace: Path, prompt: BuildPrompt
     ) -> Questions | StageDone:
-        return await goose_turn(
+        signal = await goose_turn(
             self.repos,
             self.executor,
             run_id=run_id,
@@ -130,6 +142,7 @@ class BuildStage:
             prompt=prompt.render(),
             resume=prompt.resume,
         )
+        return done_or_questions(signal, Stage.BUILD)
 
     async def _gate(self, run_id: str, profile: StackProfile, workspace: Path) -> list[Check]:
         """Run the build + unit checks in order and record every result on the run."""
@@ -143,21 +156,6 @@ class BuildStage:
         for check in checks:
             await self.repos.runs.add_check(run_id, check)
         return checks
-
-
-def _workspace(run: Run) -> Path:
-    if run.workspace_path is None:
-        raise StageFailed("the run has no workspace: PLAN did not prepare one")
-    workspace = Path(run.workspace_path)
-    if not workspace.is_dir():
-        raise StageFailed(f"the run's workspace {workspace} no longer exists")
-    return workspace
-
-
-def _stack(task: Task) -> str:
-    if not task.stack:
-        raise StageFailed("the task has no stack: PLAN did not settle one")
-    return task.stack
 
 
 def _summary(done: StageDone, checks: list[Check]) -> str:

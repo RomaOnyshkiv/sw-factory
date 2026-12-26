@@ -25,6 +25,7 @@ from fab.domain.models import (
     Artifact,
     Check,
     Event,
+    FixProposalRecord,
     Interaction,
     Run,
     Stage,
@@ -230,6 +231,20 @@ class RunRepo(_Repo):
 
     async def add_artifact(self, run_id: str, artifact: Artifact) -> None:
         await self._push(run_id, "artifacts", artifact)
+
+    async def add_fix_proposal(self, run_id: str, proposal: FixProposalRecord) -> None:
+        await self._push(run_id, "fix_proposals", proposal)
+
+    async def approve_fix_proposal(self, run_id: str, attempt: int) -> None:
+        """Mark attempt ``attempt``'s pending out-of-scope proposal as approved by the human."""
+        pending = {"p.attempt": attempt, "p.in_scope": False, "p.approved": False}
+        result = await self.col.update_one(
+            {"_id": run_id},
+            {"$set": {"fix_proposals.$[p].approved": True}},
+            array_filters=[pending],
+        )
+        if result.matched_count == 0:
+            raise NotFound("run", run_id)
 
     async def add_goose_session(self, run_id: str, session: str) -> None:
         """Remember a goose session name (idempotent), so the next turn can ``--resume`` it."""

@@ -255,6 +255,22 @@ class Artifact(_Model):
     size: int = Field(ge=0)
 
 
+class FixProposalRecord(_Model):
+    """What goose proposed before editing in FIX (SPEC §3 "Scope check")."""
+
+    attempt: int = Field(ge=1)
+    in_scope: bool
+    files: list[str] = Field(default_factory=list)
+    reason: str
+    approved: bool = False
+    """The human approved this out-of-scope proposal (in-scope ones need no approval)."""
+    created_at: AwareDatetime
+
+    @property
+    def accepted(self) -> bool:
+        return self.in_scope or self.approved
+
+
 class Run(_Model):
     id: Id
     task_id: Id
@@ -265,8 +281,14 @@ class Run(_Model):
     artifacts: list[Artifact] = Field(default_factory=list)
     workspace_path: PurePosixPath | None = None
     goose_sessions: list[str] = Field(default_factory=list)
+    fix_proposals: list[FixProposalRecord] = Field(default_factory=list)
     error: str | None = None
     created_at: AwareDatetime
+
+    def fix_proposal(self, attempt: int) -> FixProposalRecord | None:
+        """The latest proposal made in fix attempt ``attempt``."""
+        found = [p for p in self.fix_proposals if p.attempt == attempt]
+        return found[-1] if found else None
 
     @classmethod
     def new(cls, *, task_id: str, attempt_no: int, now: datetime | None = None) -> Self:
