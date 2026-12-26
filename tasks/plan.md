@@ -20,7 +20,7 @@ After that, the other channels, GitHub/Jira, Docker/k3d, and finally the remaini
 - **The CLI and TUI only talk to the REST API.** The CLI starts `fab --serve` in the background in local mode if `/healthz` doesn't answer.
 - **Fake goose** (`tests/fixtures/fake_goose.py`) is a script that follows a scenario file and behaves like the goose CLI. It is the backbone of the
   integration and e2e tests. It can be swapped in with `FAB_GOOSE_BIN`.
-- **Python:** `requires-python >=3.12`. CI tests 3.12 and 3.14, and the containers use 3.12.
+- **Python:** `requires-python >=3.13` (minimum 3.13). CI tests 3.13 and 3.14, and the containers use 3.13.
 
 ## Dependency Graph
 

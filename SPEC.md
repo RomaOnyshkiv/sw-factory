@@ -107,7 +107,7 @@ plus any extra commands the project declares itself (e.g. `package.json` scripts
 
 | Concern | Choice |
 |---|---|
-| Language | Python **3.12** (containers). Local supports 3.12–3.14 |
+| Language | Python **≥ 3.13** (minimum). Containers use 3.13; CI tests 3.13 and 3.14 |
 | Packaging | `uv` + `pyproject.toml` (hatchling) |
 | Orchestration | `langgraph` (LangChain) state graph, `interrupt()` for human-in-the-loop, Mongo checkpointer (`langgraph-checkpoint-mongodb`) so runs survive restarts |
 | AI agent | **goose** CLI (≥ 1.64). Model from `FAB_GOOSE_PROVIDER`/`FAB_GOOSE_MODEL`. If those are empty, goose's own configured default is used |

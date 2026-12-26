@@ -7,7 +7,7 @@ name = "sw-factory"
 dynamic = ["version"]
 description = "fab: human-in-the-loop software factory (plan -> build -> verify) driven by goose"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 license = { text = "Proprietary" }
 dependencies = [
     "click>=8.1",
@@ -59,7 +59,7 @@ default-groups = ["dev"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py312"
+target-version = "py313"
 src = ["src", "tests"]
 extend-exclude = ["*.md"]
 
@@ -70,7 +70,7 @@ select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "S"]
 "tests/**" = ["S101"]
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.13"
 strict = true
 files = ["src"]
 plugins = ["pydantic.mypy"]

@@ -10,7 +10,7 @@
 ## Phase 1: Foundation
 
 - [x] **T1: Project scaffold** (S)
-  - Acceptance: `pyproject.toml` (hatchling, deps from SPEC §2, `fab` console script); ruff, mypy, pytest config; `fab --version` prints the version; GitHub Actions workflow running lint, type check and unit tests on 3.12 and 3.14.
+  - Acceptance: `pyproject.toml` (hatchling, deps from SPEC §2, `fab` console script); ruff, mypy, pytest config; `fab --version` prints the version; GitHub Actions workflow running lint, type check and unit tests on 3.13 and 3.14.
   - Verify: `uv sync --all-extras && uv run fab --version && uv run ruff check . && uv run mypy src && uv run pytest -q`
   - Deps: none · Files: `pyproject.toml`, `src/fab/__init__.py`, `src/fab/cli/main.py`, `.github/workflows/ci.yml`, `.gitignore`
 
@@ -153,7 +153,7 @@
   - Deps: T5, T7 · Files: `goose_runner/app.py`, `src/fab/goose/remote.py`, `src/fab/engine/checks.py`, tests
 
 - [ ] **T22: Images + compose + `fab --deploy docker`** (M)
-  - Acceptance: `Dockerfile.fabric` (python 3.12-slim, non-root); `Dockerfile.goose` installs goose, the goose_runner and every `deploy/toolchains/*.sh` named in `FAB_STACKS` (empty = all); `compose.yaml` runs fabric, goose and mongo with the shared workspace and cache volumes; `fab --deploy docker [--down]`; `/readyz` OK (SC-9).
+  - Acceptance: `Dockerfile.fabric` (python 3.13-slim, non-root); `Dockerfile.goose` installs goose, the goose_runner and every `deploy/toolchains/*.sh` named in `FAB_STACKS` (empty = all); `compose.yaml` runs fabric, goose and mongo with the shared workspace and cache volumes; `fab --deploy docker [--down]`; `/readyz` OK (SC-9).
   - Verify: `docker compose -f deploy/docker/compose.yaml up -d --wait && curl -fsS localhost:8420/readyz`; `tests/e2e/test_docker_smoke.py`
   - Deps: T21 · Files: `deploy/docker/*`, `deploy/toolchains/python.sh`, `src/fab/deploy.py`
 
