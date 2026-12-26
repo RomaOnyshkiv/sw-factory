@@ -1,0 +1,75 @@
+# fab's API + worker. Settings come from the fab-fabric Secret (made from your .env by
+# `fab --deploy k8s`); the values below are fixed for the cluster.
+apiVersion: v1
+kind: Service
+metadata:
+  name: fabric
+spec:
+  type: LoadBalancer  # k3s servicelb; k3d publishes it on 127.0.0.1:FAB_API_PORT
+  selector:
+    app: fabric
+  ports:
+    - name: api
+      port: 8420
+      targetPort: 8420
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fabric
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # one worker at a time (SPEC: queue, one task at a time)
+  selector:
+    matchLabels:
+      app: fabric
+  template:
+    metadata:
+      labels:
+        app: fabric
+    spec:
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: fabric
+          image: fab-fabric:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8420
+          envFrom:
+            - secretRef:
+                name: fab-fabric
+          env:
+            - name: FAB_MODE
+              value: k8s
+            - name: FAB_API_HOST
+              value: 0.0.0.0
+            - name: FAB_API_PORT
+              value: "8420"
+            - name: FAB_MONGO_URI
+              value: mongodb://mongo:27017/fab
+            - name: FAB_WORKSPACE_ROOT
+              value: /workspaces
+            - name: FAB_GOOSE_RUNNER_URL
+              value: http://goose:8421
+          volumeMounts:
+            - name: workspaces
+              mountPath: /workspaces
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8420
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8420
+            periodSeconds: 20
+            failureThreshold: 6
+      # `fab --deploy k8s` adds your FAB_PROJECTS_DIR (hostPath, mounted at the same path)
+      volumes:
+        - name: workspaces
+          persistentVolumeClaim:
+            claimName: workspaces

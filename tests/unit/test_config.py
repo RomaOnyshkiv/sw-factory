@@ -204,6 +204,20 @@ def test_placeholder_api_key_rejected_outside_local(
         load_settings(env_files=())
 
 
+@pytest.mark.parametrize("token", [None, "short"])
+def test_container_modes_need_a_runner_token(
+    monkeypatch: pytest.MonkeyPatch, token: str | None
+) -> None:
+    monkeypatch.setenv("FAB_MODE", "docker")
+    monkeypatch.setenv("FAB_API_KEYS", "ci:a-real-key-123")
+    if token:
+        monkeypatch.setenv("FAB_RUNNER_TOKEN", token)
+    with pytest.raises(ConfigError, match="FAB_RUNNER_TOKEN"):
+        load_settings(env_files=())
+    monkeypatch.setenv("FAB_RUNNER_TOKEN", "r" * 16)
+    assert load_settings(env_files=()).runner_token is not None
+
+
 # --- display / masking ----------------------------------------------------------------------
 
 
@@ -213,6 +227,7 @@ def test_display_masks_every_secret(monkeypatch: pytest.MonkeyPatch) -> None:
         "FAB_MONGO_URI": "mongodb://fab:hunter2@mongo:27017/fab",
         "FAB_WEBHOOK_URL": "https://hooks.example.com/T000/B000/s3cr3tpath",
         "GITHUB_TOKEN": "ghp_abcdef123456",
+        "FAB_RUNNER_TOKEN": "runner-token-0123456789",
         "JIRA_BASE_URL": "https://acme.atlassian.net",
         "JIRA_EMAIL": "me@example.com",
         "JIRA_API_TOKEN": "jira-tok-987",
@@ -228,6 +243,7 @@ def test_display_masks_every_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     assert shown["FAB_MONGO_URI"] == "mongodb://fab:****@mongo:27017/fab"
     assert shown["FAB_API_KEYS"] == "ci:****"
     assert shown["GITHUB_TOKEN"] == "****"
+    assert shown["FAB_RUNNER_TOKEN"] == "****"
     assert shown["FAB_WEBHOOK_URL"] == "https://hooks.example.com/****"
     assert shown["JIRA_BASE_URL"] == "https://acme.atlassian.net"
 

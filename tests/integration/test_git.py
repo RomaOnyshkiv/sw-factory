@@ -175,3 +175,24 @@ async def test_commit_message_variants(tmp_path: Path) -> None:
     (tmp_path / ".fab" / "requirements.md").write_text("# " + "word " * 30 + "\n")
     long = _message(await _title(jira, tmp_path), jira, run).splitlines()[0]
     assert long.startswith("ABC-7: word word") and long.endswith("…") and len(long) == 72
+
+
+async def test_container_modes_confine_local_destinations(repo: Path, tmp_path: Path) -> None:
+    task = task_for(repo)
+    run = Run.new(task_id=task.id, attempt_no=1)
+    with pytest.raises(WorkspaceError, match="need FAB_PROJECTS_DIR"):
+        await LocalWorkspaces(tmp_path / "ws", confined=True).prepare(task, run, title="x")
+    elsewhere = LocalWorkspaces(tmp_path / "ws", confined=True, confine_to=tmp_path / "projects")
+    with pytest.raises(WorkspaceError, match="is not inside FAB_PROJECTS_DIR"):
+        await elsewhere.prepare(task, run, title="x")
+    sneaky = task.model_copy(
+        update={"destination": task.destination.model_copy(
+            update={"value": str(tmp_path / "projects" / ".." / repo.name)}
+        )}
+    )  # fmt: skip
+    with pytest.raises(WorkspaceError, match="is not inside FAB_PROJECTS_DIR"):
+        await elsewhere.prepare(sneaky, run, title="x")
+    assert not (tmp_path / "ws").exists()  # refused before anything was created
+    inside = LocalWorkspaces(tmp_path / "ws", confined=True, confine_to=repo.parent)
+    ws = await inside.prepare(task, run, title="Add a thing")
+    assert ws.path.is_dir()

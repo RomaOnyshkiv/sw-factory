@@ -54,7 +54,7 @@ dev = [
 path = "src/fab/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/fab"]
+packages = ["src/fab", "src/goose_runner"]
 
 [tool.uv]
 default-groups = ["dev"]
@@ -85,11 +85,12 @@ asyncio_default_fixture_loop_scope = "function"
 markers = [
     "integration: needs external services (Mongo via testcontainers)",
     "e2e: end-to-end flows",
+    "docker: builds the images and runs docker compose (needs FAB_DOCKER_TESTS=1)",
     "stack_python: runs the real python toolchain (uv) on sample projects",
 ]
 
 [tool.coverage.run]
-source = ["fab"]
+source = ["fab", "goose_runner"]
 branch = true
 
 [tool.bandit]

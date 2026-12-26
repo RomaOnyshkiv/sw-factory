@@ -7,7 +7,7 @@ pipeline {
 
     options {
         disableConcurrentBuilds(abortPrevious: true)
-        timeout(time: 45, unit: 'MINUTES')
+        timeout(time: 90, unit: 'MINUTES')
         buildDiscarder(logRotator(numToKeepStr: '20', artifactNumToKeepStr: '5'))
         timestamps()
     }
@@ -46,6 +46,55 @@ pipeline {
                     } else if (rc != 0) {
                         error("Integration tests failed (exit ${rc})")
                     }
+                }
+            }
+        }
+
+        // T24: the images, built natively for this agent's architecture (arm64 on the Pi).
+        stage('Images') {
+            steps {
+                script {
+                    int rc = sh(script: 'scripts/ci.sh images', returnStatus: true)
+                    if (rc == 3) {
+                        unstable('Docker not available on agent: images not built')
+                    } else if (rc != 0) {
+                        error("Image build failed (exit ${rc})")
+                    }
+                }
+            }
+        }
+
+        // fab --deploy docker with those images, and a whole task through the stack (SC-9 on the Pi).
+        stage('Docker smoke') {
+            steps {
+                script {
+                    int rc = sh(script: 'scripts/ci.sh smoke', returnStatus: true)
+                    if (rc == 3) {
+                        unstable('Docker not available on agent: docker smoke skipped')
+                    } else if (rc != 0) {
+                        error("Docker smoke test failed (exit ${rc})")
+                    }
+                }
+            }
+        }
+
+        // Only main and tags push, as <branch-or-tag>-arm64: the multi-arch tags belong to GitHub Actions.
+        stage('Push images') {
+            when {
+                anyOf {
+                    branch 'main'
+                    buildingTag()
+                }
+            }
+            environment {
+                PUSH_TAG = "${env.TAG_NAME ?: env.BRANCH_NAME}"
+                GHCR_OWNER = 'RomaOnyshkiv'
+            }
+            steps {
+                withCredentials([usernamePassword(credentialsId: 'ghcr-push',
+                                                  usernameVariable: 'GHCR_USER',
+                                                  passwordVariable: 'GHCR_TOKEN')]) {
+                    sh 'scripts/ci.sh push'
                 }
             }
         }

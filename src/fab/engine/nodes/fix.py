@@ -92,7 +92,7 @@ class FixStage:
         run = await self.repos.runs.get(ctx.run_id)
         workspace = workspace_of(run)
         stack = stack_of(task)
-        profile = self.intake.require_stack(stack)
+        profile = await self.intake.require_stack(stack)
         report = ctx.verify_report or "(no report)"
 
         start_tree = await self._start_tree(run, attempt, workspace)

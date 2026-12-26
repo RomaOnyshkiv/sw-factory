@@ -63,7 +63,12 @@ class Redactor:
     @classmethod
     def from_settings(cls, settings: Settings) -> Redactor:
         secrets = [k.get_secret_value() for k in settings.api_keys.values()]
-        for field in (settings.github_token, settings.jira_api_token, settings.webhook_url):
+        for field in (
+            settings.github_token,
+            settings.jira_api_token,
+            settings.webhook_url,
+            settings.runner_token,
+        ):
             if field is not None:
                 secrets.append(field.get_secret_value())
         uri = settings.mongo_uri.get_secret_value()

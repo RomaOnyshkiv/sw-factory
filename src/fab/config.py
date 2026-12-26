@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     """Server the CLI/TUI talks to; defaults to ``http://FAB_API_HOST:FAB_API_PORT``."""
     mongo_uri: SecretStr = SecretStr("mongodb://localhost:27017/fab")
     workspace_root: Path = Field(default=Path("~/.fab/workspaces"), validate_default=True)
+    projects_dir: Path | None = None
+    """docker/k8s: the host directory mounted at the same path in both containers; local
+    destinations must be inside it (in local mode it is not used)."""
 
     # --- engine -----------------------------------------------------------------------------
     max_fix_attempts: int = Field(default=3, ge=1, le=20)
@@ -78,6 +81,8 @@ class Settings(BaseSettings):
     goose_provider: str | None = None
     goose_model: str | None = None
     goose_runner_url: str = "http://goose:8421"
+    runner_token: SecretStr | None = None
+    """Shared with the goose_runner shim (docker/k8s only)."""
 
     # --- notifications ----------------------------------------------------------------------
     webhook_url: SecretStr | None = None
@@ -140,6 +145,16 @@ class Settings(BaseSettings):
     def _expand_workspace(cls, value: Path) -> Path:
         return value.expanduser()
 
+    @field_validator("projects_dir")
+    @classmethod
+    def _expand_projects(cls, value: Path | None) -> Path | None:
+        if value is None or not str(value).strip():
+            return None
+        value = value.expanduser()
+        if not value.is_absolute():
+            raise ValueError("must be an absolute path")
+        return value
+
     @field_validator("goose_runner_url")
     @classmethod
     def _check_runner_url(cls, value: str) -> str:
@@ -190,6 +205,12 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"FAB_API_KEYS still contains the placeholder {PLACEHOLDER_API_KEY!r}; "
                 f"set real keys for mode {self.mode.value}"
+            )
+        if self.mode is not Mode.LOCAL and (
+            self.runner_token is None or len(self.runner_token.get_secret_value()) < 16
+        ):
+            raise ValueError(
+                f"FAB_RUNNER_TOKEN (16+ characters) is required for mode {self.mode.value}"
             )
         return self
 

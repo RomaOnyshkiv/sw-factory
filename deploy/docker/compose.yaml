@@ -1,0 +1,106 @@
+# fab in docker mode (SPEC US-8): fabric (API + worker), goose (goose_runner + toolchains), mongo.
+#
+#   fab --deploy docker          # build, start, wait for /readyz
+#   fab --deploy docker --down   # stop (volumes are kept)
+#
+# Values come from your .env through compose interpolation (`fab --deploy` passes the same .env
+# files fab reads). Each container gets only the variables listed for it: the goose container
+# never sees GITHUB_TOKEN or the Jira token.
+#
+# Volumes: workspaces and the toolchain cache are named volumes mounted at the same path in both
+# containers. FAB_PROJECTS_DIR (default ~/.fab/projects) is the host directory for local
+# destinations (`--dest`): it is mounted at its own host path in both containers, so paths match
+# the host's. Create it before `up` (fab --deploy does), or Docker creates it as root.
+
+name: ${FAB_COMPOSE_PROJECT:-fab}
+
+x-user: &user "${FAB_UID:-10001}:${FAB_GID:-10001}"
+
+services:
+  mongo:
+    image: ${FAB_MONGO_IMAGE:-mongo:7}
+    restart: unless-stopped
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  goose:
+    image: ${FAB_GOOSE_IMAGE:-fab-goose:local}
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.goose
+      args:
+        FAB_STACKS: ${FAB_STACKS:-}
+    restart: unless-stopped
+    user: *user
+    environment:
+      FAB_RUNNER_TOKEN: ${FAB_RUNNER_TOKEN:?set FAB_RUNNER_TOKEN in .env (16+ characters)}
+      FAB_WORKSPACE_ROOT: /workspaces
+      # goose's own configuration: provider, model and the provider's API key
+      GOOSE_PROVIDER: ${GOOSE_PROVIDER:-}
+      GOOSE_MODEL: ${GOOSE_MODEL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OLLAMA_HOST: ${OLLAMA_HOST:-}
+    volumes:
+      - workspaces:/workspaces
+      - cache:/cache
+      - goose-home:/home/fab
+      - ${FAB_PROJECTS_DIR:-${HOME}/.fab/projects}:${FAB_PROJECTS_DIR:-${HOME}/.fab/projects}
+    expose:
+      - "8421"
+
+  fabric:
+    image: ${FAB_FABRIC_IMAGE:-fab-fabric:local}
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.fabric
+    restart: unless-stopped
+    user: *user
+    depends_on:
+      mongo:
+        condition: service_healthy
+      goose:
+        condition: service_healthy
+    environment:
+      FAB_MODE: docker
+      FAB_API_HOST: 0.0.0.0
+      FAB_API_PORT: "8420"
+      FAB_MONGO_URI: mongodb://mongo:27017/fab
+      FAB_WORKSPACE_ROOT: /workspaces
+      FAB_PROJECTS_DIR: ${FAB_PROJECTS_DIR:-${HOME}/.fab/projects}
+      FAB_GOOSE_RUNNER_URL: http://goose:8421
+      FAB_RUNNER_TOKEN: ${FAB_RUNNER_TOKEN:?set FAB_RUNNER_TOKEN in .env (16+ characters)}
+      FAB_API_KEYS: "${FAB_API_KEYS:?set FAB_API_KEYS in .env (real keys, not change-me)}"
+      FAB_MAX_FIX_ATTEMPTS: ${FAB_MAX_FIX_ATTEMPTS:-3}
+      FAB_MAX_CONCURRENT_RUNS: ${FAB_MAX_CONCURRENT_RUNS:-1}
+      FAB_STAGE_TIMEOUT_MIN: ${FAB_STAGE_TIMEOUT_MIN:-60}
+      FAB_GOOSE_PROVIDER: ${FAB_GOOSE_PROVIDER:-}
+      FAB_GOOSE_MODEL: ${FAB_GOOSE_MODEL:-}
+      FAB_WEBHOOK_URL: ${FAB_WEBHOOK_URL:-}
+      FAB_ENABLED_STACKS: ${FAB_ENABLED_STACKS:-}
+      FAB_ESP32_TARGET: ${FAB_ESP32_TARGET:-esp32}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      JIRA_BASE_URL: ${JIRA_BASE_URL:-}
+      JIRA_EMAIL: ${JIRA_EMAIL:-}
+      JIRA_API_TOKEN: ${JIRA_API_TOKEN:-}
+      JIRA_STATUS_IN_PROGRESS: ${JIRA_STATUS_IN_PROGRESS:-In Progress}
+      JIRA_STATUS_IN_REVIEW: ${JIRA_STATUS_IN_REVIEW:-In Review}
+    volumes:
+      - workspaces:/workspaces
+      - ${FAB_PROJECTS_DIR:-${HOME}/.fab/projects}:${FAB_PROJECTS_DIR:-${HOME}/.fab/projects}
+    ports:
+      - "${FAB_PUBLISH_ADDR:-127.0.0.1}:${FAB_API_PORT:-8420}:8420"
+
+volumes:
+  mongo-data:
+  workspaces:
+  cache:
+  goose-home:

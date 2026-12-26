@@ -21,6 +21,12 @@ from fab.engine.stages import GooseStages
 from fab.engine.worker import Worker
 from fab.engine.workspace import DestinationWorkspaces, LocalWorkspaces, RepoWorkspaces
 from fab.goose.executor import GooseExecutor, LocalGooseExecutor
+from fab.goose.remote import (
+    RemoteCheckRunner,
+    RemoteGooseExecutor,
+    RemoteToolchainCheck,
+    RunnerClient,
+)
 from fab.integrations.git_provider import GitProvider
 from fab.integrations.github import GitHubProvider
 from fab.integrations.jira import JiraClient, JiraWriteBack
@@ -40,18 +46,47 @@ class Runtime:
     worker: Worker
     service: TaskService
     notifier: Notifier
+    toolchain_check: ToolchainCheck = doctor
+    runner: RunnerClient | None = None
+    """The goose runner (docker/k8s): ``/readyz`` also asks it."""
 
 
 def build_executor(settings: Settings) -> GooseExecutor:
     """SC-8: an empty ``FAB_GOOSE_MODEL``/``PROVIDER`` passes nothing, so goose's default wins."""
-    if settings.mode is not Mode.LOCAL:
-        raise NotImplementedError("docker/k8s modes need the goose-runner executor (T21)")
-    return LocalGooseExecutor(
-        goose_bin=settings.goose_bin,
+    timeout_s = settings.stage_timeout_min * 60
+    if settings.mode is Mode.LOCAL:
+        return LocalGooseExecutor(
+            goose_bin=settings.goose_bin,
+            provider=settings.goose_provider,
+            model=settings.goose_model,
+            timeout_s=timeout_s,
+        )
+    return RemoteGooseExecutor(
+        runner_client(settings),
         provider=settings.goose_provider,
         model=settings.goose_model,
-        timeout_s=settings.stage_timeout_min * 60,
+        timeout_s=timeout_s,
     )
+
+
+def runner_client(settings: Settings) -> RunnerClient:
+    if settings.runner_token is None:  # Settings refuses this outside local mode
+        raise ValueError("FAB_RUNNER_TOKEN is required for the goose runner")
+    return RunnerClient(settings.goose_runner_url, settings.runner_token)
+
+
+def build_checks(settings: Settings) -> CheckRunner:
+    timeout_s = settings.stage_timeout_min * 60
+    if settings.mode is Mode.LOCAL:
+        return LocalCheckRunner(default_timeout_s=timeout_s)
+    return RemoteCheckRunner(runner_client(settings), default_timeout_s=timeout_s)
+
+
+def build_toolchain_check(settings: Settings) -> ToolchainCheck:
+    """Local mode looks at the host's PATH; docker/k8s ask the goose container."""
+    if settings.mode is Mode.LOCAL:
+        return doctor
+    return RemoteToolchainCheck(runner_client(settings))
 
 
 def build_provider(settings: Settings) -> GitProvider | None:
@@ -74,7 +109,7 @@ def build_runtime(
     registry: Registry | None = None,
     executor: GooseExecutor | None = None,
     checks: CheckRunner | None = None,
-    toolchain_check: ToolchainCheck = doctor,
+    toolchain_check: ToolchainCheck | None = None,
     worker_options: dict[str, Any] | None = None,
     notifier: Notifier | None = None,
     provider: GitProvider | None = None,
@@ -86,9 +121,14 @@ def build_runtime(
     jira = jira if jira is not None else build_jira(settings)
     redact = Redactor.from_settings(settings)
     workspaces = DestinationWorkspaces(
-        LocalWorkspaces(settings.workspace_root),
+        LocalWorkspaces(
+            settings.workspace_root,
+            confined=settings.mode is not Mode.LOCAL,
+            confine_to=settings.projects_dir,
+        ),
         None if provider is None else RepoWorkspaces(settings.workspace_root, provider),
     )
+    toolchain_check = toolchain_check or build_toolchain_check(settings)
     stages = GooseStages(
         repos,
         registry=registry,
@@ -96,7 +136,7 @@ def build_runtime(
         workspaces=workspaces,
         loader=SourceLoader(jira),
         max_fix_attempts=settings.max_fix_attempts,
-        checks=checks or LocalCheckRunner(default_timeout_s=settings.stage_timeout_min * 60),
+        checks=checks or build_checks(settings),
         toolchain_check=toolchain_check,
         provider=provider,
         redact=redact,
@@ -124,4 +164,7 @@ def build_runtime(
         )
     repos.tasks.observers.append(notifier.observe)
     service = TaskService(repos, engine, registry=registry)
-    return Runtime(repos, registry, engine, worker, service, notifier)
+    runner = None if settings.mode is Mode.LOCAL else runner_client(settings)
+    return Runtime(
+        repos, registry, engine, worker, service, notifier, toolchain_check, runner=runner
+    )

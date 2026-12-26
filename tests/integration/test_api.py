@@ -28,6 +28,7 @@ from fab.integrations.sources import MAX_FILE_BYTES
 from fab.notify.notifier import Notifier
 from fab.runtime import Runtime
 from fab.services.tasks import TaskService
+from fab.stacks.base import DoctorReport
 from fab.stacks.registry import Registry
 from tests.fixtures.stages import ScriptedStages
 from tests.unit.test_stacks_registry import DummyProfile
@@ -192,6 +193,29 @@ async def test_readyz_is_503_when_mongo_does_not_answer(
     monkeypatch.setattr(api.rt.repos, "ping", hang)
     monkeypatch.setattr("fab.api.app.READY_TIMEOUT_S", 0.05)
     assert_problem(await api.client.get("/readyz"), 503)
+
+
+async def test_readyz_asks_the_goose_runner_in_container_modes(api: Api) -> None:
+    class Runner:
+        up = False
+
+        async def healthy(self) -> bool:
+            return self.up
+
+    runner = Runner()
+    object.__setattr__(api.rt, "runner", runner)  # Runtime is frozen
+    assert_problem(await api.client.get("/readyz"), 503, "goose runner is not reachable")
+    runner.up = True
+    assert (await api.client.get("/readyz")).status_code == 200
+
+
+async def test_stacks_can_ask_an_async_toolchain_check(api: Api) -> None:
+    async def remote(profile: Any) -> DoctorReport:
+        return DoctorReport(stack=profile.id, present=tuple(profile.toolchain), missing=())
+
+    object.__setattr__(api.rt, "toolchain_check", remote)
+    r = await api.client.get("/api/v1/stacks", headers=AUTH)
+    assert r.json() == [{"id": "dummy", "available": True, "missing_tools": []}]
 
 
 async def test_openapi_lists_every_endpoint_and_both_create_bodies(api: Api) -> None:

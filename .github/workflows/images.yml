@@ -1,0 +1,115 @@
+name: images
+
+# The fabric and goose images (SPEC US-8, T24):
+# - every PR that touches them and every push to main: build both for linux/amd64 and
+#   linux/arm64 (QEMU), and run the docker and k8s smoke tests on amd64;
+# - tags v*: the same, then push the multi-arch images to GHCR as
+#   ghcr.io/<owner>/fab-fabric and ghcr.io/<owner>/fab-goose (<version>, <major>.<minor>, latest).
+# Jenkins on the Raspberry Pi builds arm64 natively and pushes <ref>-arm64 tags only, so the two
+# never overwrite each other's tags.
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - "deploy/**"
+      - "src/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".dockerignore"
+      - "tests/e2e/**"
+      - ".github/workflows/images.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  K3D_VERSION: v5.8.3
+  K3D_SHA256: dbaa79a76ace7f4ca230a1ff41dc7d8a5036a8ad0309e9c54f9bf3836dbe853e  # linux-amd64
+
+jobs:
+  build:
+    name: build ${{ matrix.image }} (amd64 + arm64)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write  # used only on tags
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [fabric, goose]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Image name (GHCR wants lowercase)
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/fab-${{ matrix.image }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ${{ steps.name.outputs.image }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=sha,format=short
+      - name: Log in to GHCR
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.${{ matrix.image }}
+          platforms: linux/amd64,linux/arm64
+          push: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  docker-smoke:
+    name: docker smoke (SC-9)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: fab --deploy docker, then a whole task through the stack
+        env:
+          FAB_DOCKER_TESTS: "1"
+        run: uv run pytest tests/e2e/test_docker_smoke.py -q -s -p no:randomly
+
+  k8s-smoke:
+    name: k8s smoke (SC-10)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install k3d ${{ env.K3D_VERSION }} (checksum pinned)
+        run: |
+          curl -fsSL -o /tmp/k3d "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-amd64"
+          echo "${K3D_SHA256}  /tmp/k3d" | sha256sum -c -
+          sudo install -m 0755 /tmp/k3d /usr/local/bin/k3d
+          k3d version
+          kubectl version --client
+      - run: uv sync --locked
+      - name: fab --deploy k8s, a whole task, --down and up again
+        env:
+          FAB_K8S_TESTS: "1"
+        run: uv run pytest tests/e2e/test_k8s_smoke.py -q -s -p no:randomly

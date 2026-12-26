@@ -103,7 +103,7 @@ class PlanStage:
                 raise StageFailed("the plan is incomplete: " + "; ".join(problems))
 
         stack = self._final_stack(intake, signal)
-        self.intake.require_stack(stack)  # chosen by goose: still needs its toolchain
+        await self.intake.require_stack(stack)  # chosen by goose: still needs its toolchain
         if task.stack != stack:
             await self.repos.tasks.update(task.id, stack=stack)
         return Done(await self._approval_context(intake, signal, stack))

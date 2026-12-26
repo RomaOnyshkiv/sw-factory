@@ -2,26 +2,24 @@
 
 ``LocalCheckRunner`` runs each :class:`~fab.stacks.base.CheckSpec` as a subprocess in the workspace:
 argument list only, own process group, secrets-free environment, hard timeout, and the last lines
-of output kept as ``log_tail``. The remote runner (docker/k8s, via goose_runner) comes in T21
-behind the same protocol.
+of output kept as ``log_tail``. ``RemoteCheckRunner`` (:mod:`fab.goose.remote`) runs the same
+command in the goose container, where the toolchains are, through the goose_runner shim; it only
+overrides :meth:`LocalCheckRunner._launch`.
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
-import os
-import signal
 import time
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Protocol
 
 from fab.domain.enums import CheckKind
 from fab.domain.models import Check
-from fab.proc import child_env, kill_group
+from fab.proc import Outcome, ProcessResult, run_process
 from fab.stacks.base import CheckSpec
 
 OutputSink = Callable[[str], None]
@@ -83,57 +81,38 @@ class LocalCheckRunner:
                 log_tail=_clip("\n".join(tail), self.tail_bytes),
             )
 
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                *spec.command,
-                cwd=workspace,
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-                env=child_env(os.environ),
-                start_new_session=True,
-            )
-        except FileNotFoundError:
-            return result(EXIT_NOT_FOUND, f"command not found: {spec.command[0]}")
-        except NotADirectoryError:
-            return result(EXIT_NOT_FOUND, f"workspace is not a directory: {workspace}")
-
         def sink(line: str) -> None:
             tail.append(line)
             if on_output is not None:
                 on_output(line)
 
-        pump = asyncio.create_task(_pump(proc, sink))
-        waiter = asyncio.create_task(proc.wait())
-        watchers: set[asyncio.Task[object]] = {waiter}
-        canceller = asyncio.create_task(cancel.wait()) if cancel is not None else None
-        if canceller is not None:
-            watchers.add(canceller)
-        try:
-            done, _ = await asyncio.wait(
-                watchers, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED
-            )
-        except asyncio.CancelledError:
-            await self._terminate(proc)
-            pump.cancel()
-            raise
-        finally:
-            if canceller is not None:
-                canceller.cancel()
+        done = await self._launch(spec.command, workspace, timeout_s, sink, cancel)
+        match done.outcome:
+            case Outcome.EXITED:
+                return result(done.exit_code or 0)
+            case Outcome.CANCELLED:
+                return result(EXIT_CANCELLED, "cancelled")
+            case Outcome.TIMEOUT:
+                return result(EXIT_TIMEOUT, f"timed out after {timeout_s:.0f}s")
+            case _:
+                return result(EXIT_NOT_FOUND, done.note)
 
-        if waiter in done:
-            kill_group(proc.pid, signal.SIGKILL)  # reap anything the check left running
-            exit_code, note = proc.returncode or 0, None
-        elif canceller is not None and canceller in done:
-            await self._terminate(proc)
-            exit_code, note = EXIT_CANCELLED, "cancelled"
-        else:
-            await self._terminate(proc)
-            exit_code, note = EXIT_TIMEOUT, f"timed out after {timeout_s:.0f}s"
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(pump, timeout=5)
-        pump.cancel()
-        return result(exit_code, note)
+    async def _launch(
+        self,
+        argv: Sequence[str],
+        workspace: Path,
+        timeout_s: float,
+        sink: OutputSink,
+        cancel: asyncio.Event | None,
+    ) -> ProcessResult:
+        return await run_process(
+            argv,
+            workspace,
+            timeout_s=timeout_s,
+            on_output=sink,
+            cancel=cancel,
+            kill_grace_s=self.kill_grace_s,
+        )
 
     async def run_all(
         self,
@@ -144,14 +123,6 @@ class LocalCheckRunner:
         cancel: asyncio.Event | None = None,
     ) -> list[Check]:
         return await run_all(self, specs, workspace, on_output=on_output, cancel=cancel)
-
-    async def _terminate(self, proc: asyncio.subprocess.Process) -> None:
-        kill_group(proc.pid, signal.SIGTERM)
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(proc.wait(), timeout=self.kill_grace_s)
-        kill_group(proc.pid, signal.SIGKILL)
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(proc.wait(), timeout=self.kill_grace_s)
 
 
 async def run_all(
@@ -194,13 +165,6 @@ def summarize(checks: Iterable[Check]) -> str:
             f"`{' '.join(check.command)}`\n\n```\n{check.log_tail}\n```"
         )
     return "\n\n".join(parts)
-
-
-async def _pump(proc: asyncio.subprocess.Process, sink: OutputSink) -> None:
-    if proc.stdout is None:  # only when spawned without stdout=PIPE
-        return
-    async for raw in proc.stdout:
-        sink(raw.decode("utf-8", errors="replace").rstrip("\r\n"))
 
 
 def _clip(text: str, limit: int) -> str:

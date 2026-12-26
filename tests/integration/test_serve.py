@@ -44,16 +44,3 @@ async def test_port_in_use_is_a_clear_error(
         )
         with pytest.raises(ServeError, match=f"could not listen on 127.0.0.1:{port}"):
             await serve(settings, console_log=False)
-
-
-async def test_container_modes_need_the_goose_runner(
-    mongo_url: str, db: AsyncDatabase[dict[str, object]], tmp_path: Path
-) -> None:
-    settings = Settings(
-        mode="docker",  # type: ignore[arg-type]
-        api_keys={"me": "a-real-key-123"},  # type: ignore[dict-item]
-        mongo_uri=_uri(mongo_url, db),  # type: ignore[arg-type]
-        workspace_root=tmp_path,
-    )
-    with pytest.raises(ServeError, match="goose-runner"):
-        await serve(settings, console_log=False)

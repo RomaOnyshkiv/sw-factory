@@ -15,7 +15,8 @@ answer or rejection:
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+import inspect
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -29,7 +30,8 @@ from fab.stacks.registry import Registry, StackError
 
 REQUIREMENTS_FILE = "requirements.md"
 
-ToolchainCheck = Callable[[StackProfile], DoctorReport]
+ToolchainCheck = Callable[[StackProfile], DoctorReport | Awaitable[DoctorReport]]
+"""Sync (the host's PATH) or async (the goose container's, via goose_runner)."""
 
 
 @dataclass(frozen=True)
@@ -82,14 +84,14 @@ class Intake:
         requirements = await self._requirements(task, workspace, loaded)
 
         if task.stack_forced and task.stack:
-            self.require_stack(task.stack)
+            await self.require_stack(task.stack)
             stack: str | None = task.stack
             detected: tuple[str, ...] = ()
         else:
             detected = tuple(await asyncio.to_thread(self.registry.detect, workspace))
             stack = detected[0] if len(detected) == 1 else None
             if stack is not None:
-                self.require_stack(stack)
+                await self.require_stack(stack)
         return IntakeResult(
             workspace=workspace,
             title=title_of(requirements) or task.short_name,
@@ -100,13 +102,14 @@ class Intake:
             warnings=ws.warnings,
         )
 
-    def require_stack(self, stack: str) -> StackProfile:
+    async def require_stack(self, stack: str) -> StackProfile:
         """The stack must be enabled and its toolchain installed (US-1a), else the run fails."""
         try:
             profile = self.registry.get(stack)
         except StackError as exc:
             raise StageFailed(str(exc)) from exc
-        report = self.toolchain_check(profile)
+        checked = self.toolchain_check(profile)
+        report = await checked if inspect.isawaitable(checked) else checked
         if not report.ok:
             raise StageFailed(
                 f"stack {stack!r} needs {', '.join(report.missing)}, which is not installed; "

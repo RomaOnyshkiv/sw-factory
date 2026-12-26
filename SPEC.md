@@ -123,7 +123,10 @@ How it works (T18): `notify/notifier.py` observes every committed status change 
 **US-8 Deployment modes.** The same code runs in three modes:
 - `local`: fabric runs as a host process. It uses MongoDB at `FAB_MONGO_URI` (required; the user runs Mongo themselves) and the host's `goose` binary.
 - `docker`: docker compose with images **fabric**, **goose**, plus **mongo**. They share a workspace volume.
+  How it works (T22): `fab --deploy docker` runs `docker compose -f deploy/docker/compose.yaml up -d --build --wait` from this checkout, with the same `.env` files fab reads (for interpolation only), and `--down` stops the stack but keeps its volumes. Before anything starts, the settings are checked as the containers will see them (real `FAB_API_KEYS`, `FAB_RUNNER_TOKEN`). Each container gets an explicit list of variables: the goose container gets the runner token and goose's provider settings and key, never `GITHUB_TOKEN` or the Jira token. Both fab containers run as your user id (`FAB_UID`/`FAB_GID`), so files written in `FAB_PROJECTS_DIR` belong to you. Volumes: `workspaces` (at `/workspaces` in fabric and goose), `cache` (toolchain caches), `goose-home` (goose sessions), `mongo-data`. Local destinations must be inside `FAB_PROJECTS_DIR`, which is mounted at its own host path in both containers; any other path is refused before the run starts, so nothing is ever written into a container and lost. The API is published on `127.0.0.1:FAB_API_PORT` (`FAB_PUBLISH_ADDR` to change it); Mongo is not published. The fabric's health check is `/readyz`, which in docker/k8s also asks the goose runner; `GET /stacks` and intake's toolchain check ask the goose container. The goose image pins the goose release by SHA-256 and drops empty variables before starting, so an unset `GOOSE_PROVIDER` means goose's default. Raspberry Pi 4 (ARMv8.0) cannot run `mongo:7`: set `FAB_MONGO_IMAGE=mongo:4.4.18` there (Pi 5 is fine).
 - `k8s`: k3d cluster with pods **fabric** and **goose** (plus a mongo StatefulSet). They share a PVC.
+  How it works (T23): `fab --deploy k8s` builds the images with compose, creates (or starts) a one-node k3d cluster from `deploy/k3d/cluster.yaml` (name `FAB_K3D_CLUSTER`, default `fab`; traefik off; the API published on `127.0.0.1:FAB_API_PORT` through k3s's load balancer; `FAB_PROJECTS_DIR` mounted into the node at its own path), imports the images, and applies `deploy/k8s/base` through an overlay it writes to `~/.fab/k8s/<cluster>/kustomization.yaml` (projects hostPath, your uid/gid, mongo image). The Secrets `fab-fabric` and `fab-goose` are made from your `.env` with the same variable lists as compose (a test keeps them in step) and sent to `kubectl apply -f -` on stdin, never on a command line. kubectl always gets `--context k3d-<cluster>`: no other cluster is ever touched. Each pod template carries the image id and a hash of its Secret, so a redeploy replaces a pod only when its image or settings changed (builds run without provenance attestations, which would change the image id every time). It waits for the rollouts and then for `/readyz` on the published port. `--down` runs `k3d cluster stop`: PVCs (tasks, workspaces, caches) survive, and the next deploy starts the cluster again. Changing `FAB_PROJECTS_DIR` or the port means deleting the cluster yourself (`k3d cluster delete fab`), which deletes its data.
+  Images (T24): GitHub Actions builds both images for `linux/amd64` and `linux/arm64` and, on tags `v*`, pushes `ghcr.io/<owner>/fab-{fabric,goose}:<version>`, `:<major>.<minor>`, `:latest`; Jenkins on the Pi builds arm64 natively and, from `main` and tags, pushes `:<branch-or-tag>-arm64` (never a multi-arch tag). With `FAB_FABRIC_IMAGE` and `FAB_GOOSE_IMAGE` set (both or neither), `fab --deploy` pulls those with your docker login instead of building (k8s imports them into k3d: no pull secret); otherwise it builds `fab-*:local`.
 
 ---
 
@@ -206,6 +209,12 @@ These are the stacks of the *generated* software, not of the fabric itself. Each
     with cwd set to the workspace and env `GOOSE_PROVIDER`/`GOOSE_MODEL` passed only when they are configured.
   - `RemoteGooseExecutor`: calls the **goose-runner**, a small FastAPI shim built into the goose image that
     wraps the same `goose run` calls and streams logs back. The shim is part of this repo.
+    How it works (T21):
+    - The workspace volume is mounted at the same path in the fabric and goose containers, so the fabric still writes prompt files and reads `.fab/*.json` itself; only starting processes moves to the shim. `LocalGooseExecutor`/`RemoteGooseExecutor` share one turn loop, `LocalCheckRunner`/`RemoteCheckRunner` one check loop, and one contract suite runs against both.
+    - Endpoints, all behind `Authorization: Bearer $FAB_RUNNER_TOKEN` (16+ chars, compared in constant time; required by config in docker/k8s): `POST /run` (the shim builds the `goose run` command itself, so it can only start goose), `POST /exec` (a check command as an argument list), `POST /cancel` (SIGTERM, then SIGKILL), `POST /which` (missing toolchain binaries, for intake and `--doctor`), and an open `GET /healthz`.
+    - `/run` and `/exec` stream NDJSON: `line` events, a `ping` every 10 s while the child is quiet, and one `end` event with the outcome (`exited`, `timeout`, `cancelled`, `not_found`) and exit code. If the fabric disconnects, the job's whole process group is killed.
+    - The working directory and the prompt file must resolve inside `FAB_WORKSPACE_ROOT`. Children get the shim's environment without any `FAB_*`/`GITHUB_*`/`GH_*`/`JIRA_*` variable, so the token never reaches goose or a check.
+    - A runner that is unreachable or breaks its stream fails the stage with that message; it is never recorded as a goose or check failure.
 - **Questions from goose:** stage prompts tell goose to write questions to
   `<workspace>/.fab/questions.json` and stop. The fabric detects the file, saves the questions, and interrupts
   (`awaiting_input`). Answers are fed back by resuming the same goose session.
@@ -417,6 +426,8 @@ FAB_MAX_CONCURRENT_RUNS=1
 FAB_GOOSE_PROVIDER=                # empty → goose default
 FAB_GOOSE_MODEL=                   # empty → goose default
 FAB_GOOSE_RUNNER_URL=http://goose:8421   # docker/k8s only
+FAB_RUNNER_TOKEN=                  # docker/k8s only, 16+ chars, shared with goose_runner
+FAB_PROJECTS_DIR=                  # docker/k8s: host dir for local destinations (default ~/.fab/projects)
 FAB_STAGE_TIMEOUT_MIN=60
 FAB_WEBHOOK_URL=
 FAB_DESKTOP_NOTIFY=false
@@ -472,11 +483,11 @@ src/fab/
                            esp32_micropython.py esp32_circuitpython.py esp32_idf.py esp32_platformio.py
   integrations/github.py  jira.py  git.py  sources.py (prompt/file/jira loaders)
   notify/notifier.py     → webhook + desktop
-goose_runner/            → FastAPI shim that runs inside the goose image
+src/goose_runner/        → FastAPI shim that runs inside the goose image (stdlib-only parts of fab: proc, goose.command)
 deploy/
-  docker/Dockerfile.fabric  Dockerfile.goose (build-arg FAB_STACKS)  compose.yaml
-  toolchains/<stack_id>.sh                     → per-stack toolchain installers used by Dockerfile.goose
-  k8s/base/*.yaml  kustomization.yaml          → fabric Deployment, goose Deployment, mongo StatefulSet, PVC, Secret
+  docker/Dockerfile.fabric  Dockerfile.goose (build-arg FAB_STACKS)  compose.yaml  goose-entrypoint.sh
+  toolchains/<stack_id>.sh  install.sh         → per-stack toolchain installers used by Dockerfile.goose
+  k8s/base/*.yaml  kustomization.yaml          → namespace, fabric + goose Deployments, mongo StatefulSet, PVCs, Services (Secrets come from `fab --deploy k8s`)
   k3d/cluster.yaml
 tests/
   unit/  integration/  e2e/  fixtures/ (fake_goose.py, sample requirements,

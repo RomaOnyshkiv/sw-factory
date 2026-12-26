@@ -1,0 +1,10 @@
+# Build context is the repo root: send only what the images need. Never secrets.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+!deploy/toolchains/
+!deploy/docker/goose-entrypoint.sh
+**/__pycache__
+**/*.py[cod]

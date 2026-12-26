@@ -33,9 +33,19 @@ import time
 from pathlib import Path
 from typing import Any
 
-import yaml
+try:
+    import yaml
+except ImportError:  # in the goose image: scenarios are written as JSON (valid YAML too)
+    yaml = None  # type: ignore[assignment]
 
-ENV_SEEN = ("GITHUB_TOKEN", "JIRA_API_TOKEN", "FAB_API_KEYS", "GOOSE_PROVIDER", "GOOSE_MODEL")
+ENV_SEEN = (
+    "GITHUB_TOKEN",
+    "JIRA_API_TOKEN",
+    "FAB_API_KEYS",
+    "FAB_RUNNER_TOKEN",
+    "GOOSE_PROVIDER",
+    "GOOSE_MODEL",
+)
 
 
 def parse_args(argv: list[str]) -> dict[str, Any]:
@@ -73,7 +83,8 @@ def main() -> int:
             "opts": opts, "env": {k: os.environ[k] for k in ENV_SEEN if k in os.environ},
         }) + "\n")  # fmt: skip
 
-    turns = yaml.safe_load(scenario_path.read_text())["turns"]
+    text = scenario_path.read_text()
+    turns = (yaml.safe_load(text) if yaml is not None else json.loads(text))["turns"]
     if turn >= len(turns):
         print(f"fake goose: no turn #{turn} in scenario", file=sys.stderr)
         return 98

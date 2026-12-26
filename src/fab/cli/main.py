@@ -35,7 +35,7 @@ EXIT_INTERRUPTED = 130
 
 ACTIONS = (
     "serve", "prompt", "file", "jira", "stacks", "doctor", "list_", "show", "logs",
-    "answer", "approve", "reject", "cancel", "retry", "tui", "show_config",
+    "answer", "approve", "reject", "cancel", "retry", "tui", "show_config", "deploy",
 )  # fmt: skip
 SUBMIT = ("prompt", "file", "jira")
 MODIFIERS: dict[str, tuple[str, ...]] = {
@@ -50,8 +50,11 @@ MODIFIERS: dict[str, tuple[str, ...]] = {
     "answer_file": ("answer",),
     "text": ("answer",),
     "comment": ("reject",),
+    "down": ("deploy",),
 }
-DEFAULTS: dict[str, Any] = {"limit": 100, "tail": 200, "follow": False, "text": ()}
+DEFAULTS: dict[str, Any] = {
+    "limit": 100, "tail": 200, "follow": False, "text": (), "down": False,
+}  # fmt: skip
 FLAGS = {"list_": "--list", "show_config": "--config", "text": "TEXT"}
 
 
@@ -103,6 +106,12 @@ def _flag(name: str) -> str:
 @click.option(
     "--config", "show_config", is_flag=True, help="Print effective config (secrets masked)."
 )
+@click.option(
+    "--deploy",
+    type=click.Choice(["docker", "k8s"]),
+    help="Build and start fab in containers (docker compose / k3d).",
+)
+@click.option("--down", is_flag=True, help="With --deploy: stop the stack (volumes are kept).")
 @click.argument("text", nargs=-1)
 @click.pass_context
 def cli(ctx: click.Context, /, **opts: Any) -> None:
@@ -320,8 +329,19 @@ def _tui(client: FabClient, opts: dict[str, Any]) -> int:
     return EXIT_OK
 
 
+def _deploy(settings: Settings, opts: dict[str, Any]) -> int:
+    from fab.deploy import DeployError, deploy
+
+    try:
+        return deploy(settings, opts["deploy"], down=opts["down"], echo=click.echo)
+    except DeployError as exc:
+        click.echo(f"fab: {exc}", err=True)
+        return EXIT_CONFIG
+
+
 HANDLERS: dict[str, Handler] = {
     "serve": _serve,
+    "deploy": _deploy,
     "prompt": _submit,
     "file": _submit,
     "jira": _submit,
