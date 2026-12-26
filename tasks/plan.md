@@ -100,7 +100,7 @@ Coverage gate, docs, threat-model pass, full run on the Pi.
 ## Risks and Mitigations
 | Risk | Impact | Mitigation |
 |---|---|---|
-| goose doesn't follow the `.fab/*.json` file protocol reliably | High | The fabric validates against a schema, gives one repair turn, and keeps the protocol instructions short and at the end of the prompt. The Checkpoint 3 real-goose smoke run proves it early |
+| goose doesn't follow the `.fab/*.json` file protocol reliably | High | The fabric validates against a schema, gives one repair turn, and keeps the protocol instructions short and at the end of the prompt. The Checkpoint 3 real-goose smoke run proves it early. **Checked 2026-12-26 (T5):** goose 1.64 with `chatgpt_codex`/`gpt-6-astra` wrote a valid `questions.json`, then after `--resume --name` a valid `stage_done.json`, with no repair turn needed. Re-check when the model changes |
 | `langgraph-checkpoint-mongodb` gaps (versions, Python 3.14) | High | Spiked in T6. Fallback: our own `BaseCheckpointSaver` on PyMongo (~150 LOC) |
 | A goose "success" is not really a success | High | Pass/fail comes only from checks the fabric runs (decision above). Deleting or skipping tests is detected by diffing the test files and counting test cases |
 | Goose image with all stacks is ~6–8 GB, and the build is slow on the Pi | Med | Toolchain caches on a volume, buildx cache, `FAB_STACKS` to narrow. Multi-arch images are built in CI and pulled on the Pi rather than built there |
