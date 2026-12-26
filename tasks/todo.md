@@ -69,7 +69,7 @@
   - Verify: `uv run pytest tests/unit/test_sources.py`
   - Deps: T1 · Files: `src/fab/integrations/sources.py`, `tests/fixtures/requirements/*`, tests
 
-- [ ] **T9: PLAN node (SDD)** (M)
+- [x] **T9: PLAN node (SDD)** (M)
   - Acceptance: the prompt template has goose write `SPEC.md`, `tasks/plan.md` and `tasks/todo.md` and pick or confirm the stack; `questions.json` leads to `awaiting_input` and the answer resumes the same session; a finished plan leads to `awaiting_approval` showing the stack; reject + comment loops back into PLAN with the feedback.
   - Verify: `uv run pytest tests/integration/test_plan_node.py` (fake goose scenarios: clarify, approve, reject→revise)
   - Deps: T6, T7, T8 · Files: `src/fab/engine/nodes/plan.py`, `src/fab/engine/prompts/plan.md.j2`, `src/fab/engine/nodes/intake.py`, tests

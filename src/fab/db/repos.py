@@ -231,6 +231,14 @@ class RunRepo(_Repo):
     async def add_artifact(self, run_id: str, artifact: Artifact) -> None:
         await self._push(run_id, "artifacts", artifact)
 
+    async def add_goose_session(self, run_id: str, session: str) -> None:
+        """Remember a goose session name (idempotent), so the next turn can ``--resume`` it."""
+        result = await self.col.update_one(
+            {"_id": run_id}, {"$addToSet": {"goose_sessions": session}}
+        )
+        if result.matched_count == 0:
+            raise NotFound("run", run_id)
+
     async def start_stage(self, run_id: str, stage: Stage, *, now: datetime | None = None) -> None:
         record = StageRecord(stage=stage, started_at=now or utc_now())
         result = await self.col.update_one(

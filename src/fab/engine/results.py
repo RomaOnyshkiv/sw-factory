@@ -6,6 +6,11 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 
+class StageFailed(Exception):
+    """A stage cannot go on for a reason the user must see as-is (bad input, missing toolchain,
+    goose gave up). Unlike any other exception it is not reported as a crash."""
+
+
 @dataclass(frozen=True)
 class StageContext:
     task_id: str

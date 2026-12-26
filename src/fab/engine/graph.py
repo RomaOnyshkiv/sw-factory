@@ -40,7 +40,14 @@ from fab.domain.models import (
     Status,
 )
 from fab.domain.transitions import TERMINAL, waiting_status_for
-from fab.engine.results import Done, NeedInput, NeedScopeApproval, StageContext, Stages
+from fab.engine.results import (
+    Done,
+    NeedInput,
+    NeedScopeApproval,
+    StageContext,
+    StageFailed,
+    Stages,
+)
 
 APPROVE = "approve"
 REJECT = "reject"
@@ -239,6 +246,8 @@ class Engine:
 
     @staticmethod
     def _crash(stage: Stage, exc: Exception) -> RunState:
+        if isinstance(exc, StageFailed):
+            return {"route": "fail", "error": f"{stage.value} failed: {exc}"}
         return {"route": "fail", "error": f"{stage.value} stage crashed: {exc}"}
 
     # --- nodes --------------------------------------------------------------------------------
