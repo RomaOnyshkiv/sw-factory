@@ -101,7 +101,7 @@
 
 ## Phase 4: Channels
 
-- [ ] **T14: REST API** (M)
+- [x] **T14: REST API** (M)
   - Acceptance: all endpoints in SPEC §4 under `/api/v1` with bearer auth (`FAB_API_KEYS`, constant-time comparison); `/healthz` and `/readyz` need no auth (`/readyz` checks Mongo); a multipart file upload works; errors use the RFC 7807 format; OpenAPI is at `/docs`.
   - Verify: `uv run pytest tests/integration/test_api.py`
   - Deps: T13 · Files: `src/fab/api/app.py`, `api/auth.py`, `api/routes/tasks.py`, `api/routes/stacks.py`, tests

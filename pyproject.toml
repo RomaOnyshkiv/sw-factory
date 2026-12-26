@@ -27,6 +27,7 @@ dependencies = [
     "pypdf>=5.0",
     "python-docx>=1.1",
     "desktop-notifier>=6.0",
+    "python-multipart>=0.0.20",
 ]
 
 [project.scripts]

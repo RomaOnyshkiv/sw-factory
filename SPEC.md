@@ -343,7 +343,13 @@ POST   /tasks/{id}/cancel
 POST   /tasks/{id}/retry
 GET    /healthz  /readyz            (no auth)
 ```
-OpenAPI is served at `/docs`. File sources are sent via `multipart/form-data`.
+OpenAPI is served at `/docs`.
+
+- **Errors** use RFC 7807 (`application/problem+json`: `type`, `title`, `status`, `detail`, `instance`; validation errors add `errors[]`). Statuses: 401 no or invalid key, 404 unknown task, 409 the task's state does not allow the request, 413 too large, 415 unsupported file or content type, 422 invalid request, 503 `/readyz` when Mongo does not answer within 2 s. Unexpected errors are a bare 500 ("see the fabric log") that shows no internals.
+- **Submitting** `POST /tasks` takes JSON (`source.type` = `prompt` | `jira`) or `multipart/form-data` with a `file` part plus `destination_type`, `destination`, optional `stack` and `summary`. A JSON `file` source is refused, because the server never reads a path a client names. An upload keeps only a sanitised base name, must have a supported suffix (`.md .markdown .txt .pdf .docx`) and is at most 20 MiB. It is stored at `FAB_WORKSPACE_ROOT/.uploads/<random>/<name>` (mode 0700) and read by intake like any file source. If the task is not created, the upload is deleted. The response is 201 with `Location`.
+- **Responses:** `GET /tasks` gives rows `{id, task, status, run_id}`. `GET /tasks/{id}` and every action give `{task, run, interaction}`, where `interaction` is the open question or approval. `reject` takes an optional `{comment}`; `approve`, `cancel` and `retry` take no body.
+- **Caller:** the matching key's *name* is the caller (`owner`, `answered_by`). A trusted client such as the `fab` CLI may send `X-Fab-User: <os user>` to record the human it acts for. That header is attribution only, not authentication: any key holder can set it. It must match `[A-Za-z0-9][A-Za-z0-9._@-]{0,63}`.
+- The app (`fab.api.app.create_app(runtime, settings)`) serves the API only. `fab --serve` (T16) runs the worker beside it.
 
 ### Authentication
 - **CLI/TUI:** the user identity is the local OS user (`getpass.getuser()`), recorded as `owner` / `answered_by`.

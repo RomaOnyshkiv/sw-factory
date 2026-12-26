@@ -475,7 +475,12 @@ class Repos:
     """All repositories over one database."""
 
     def __init__(self, db: AsyncDatabase[Doc]) -> None:
+        self.db = db
         self.tasks = TaskRepo(db)
         self.runs = RunRepo(db)
         self.interactions = InteractionRepo(db)
         self.events = EventRepo(db)
+
+    async def ping(self) -> None:
+        """Raise if MongoDB does not answer (``/readyz``)."""
+        await self.db.command("ping")
