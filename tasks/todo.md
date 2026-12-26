@@ -136,6 +136,7 @@
   - Acceptance: `GitProvider` protocol (`clone`, `push_branch`, `open_pr`); the GitHub version uses the token via a credential helper (never in a URL or log), pushes `feature/…` and opens a PR whose body has the spec, plan and verify results; the PR URL is stored; it refuses to push to the default branch.
   - Verify: `uv run pytest tests/integration/test_github.py` (respx + a temporary bare repo), plus a manual run on a sandbox repo
   - Deps: T12 · Files: `src/fab/integrations/git_provider.py`, `integrations/github.py`, `engine/nodes/deliver.py`, tests
+  - Status: code and automated tests done (2026-12-26); the manual sandbox-repo run is still to do.
 
 - [ ] **T20: Jira source + write-back** (M)
   - Acceptance: fetches the ticket by key or URL (summary, description in ADF→markdown, acceptance criteria, comments); comments with the plan summary at approval and the PR link at delivery; moves the ticket to `JIRA_STATUS_IN_PROGRESS` at BUILD start and `JIRA_STATUS_IN_REVIEW` at PR. A failed Jira write is logged but doesn't fail the run.

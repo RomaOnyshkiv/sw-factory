@@ -19,9 +19,12 @@ from fab.engine.graph import Engine
 from fab.engine.nodes.intake import ToolchainCheck
 from fab.engine.stages import GooseStages
 from fab.engine.worker import Worker
-from fab.engine.workspace import LocalWorkspaces
+from fab.engine.workspace import DestinationWorkspaces, LocalWorkspaces, RepoWorkspaces
 from fab.goose.executor import GooseExecutor, LocalGooseExecutor
+from fab.integrations.git_provider import GitProvider
+from fab.integrations.github import GitHubProvider
 from fab.integrations.sources import SourceLoader
+from fab.logging import Redactor
 from fab.notify.notifier import Notifier, build_notifier
 from fab.services.tasks import TaskService
 from fab.stacks.base import doctor
@@ -50,6 +53,11 @@ def build_executor(settings: Settings) -> GooseExecutor:
     )
 
 
+def build_provider(settings: Settings) -> GitProvider | None:
+    """GitHub when ``GITHUB_TOKEN`` is set; without it repository destinations fail at PLAN."""
+    return None if settings.github_token is None else GitHubProvider(settings.github_token)
+
+
 def build_runtime(
     settings: Settings,
     repos: Repos,
@@ -61,18 +69,26 @@ def build_runtime(
     toolchain_check: ToolchainCheck = doctor,
     worker_options: dict[str, Any] | None = None,
     notifier: Notifier | None = None,
+    provider: GitProvider | None = None,
 ) -> Runtime:
     registry = registry or Registry.from_entry_points(enabled=settings.enabled_stacks)
     cancels = CancelBoard()
+    provider = provider or build_provider(settings)
+    workspaces = DestinationWorkspaces(
+        LocalWorkspaces(settings.workspace_root),
+        None if provider is None else RepoWorkspaces(settings.workspace_root, provider),
+    )
     stages = GooseStages(
         repos,
         registry=registry,
         executor=executor or build_executor(settings),
-        workspaces=LocalWorkspaces(settings.workspace_root),
+        workspaces=workspaces,
         loader=SourceLoader(),
         max_fix_attempts=settings.max_fix_attempts,
         checks=checks or LocalCheckRunner(default_timeout_s=settings.stage_timeout_min * 60),
         toolchain_check=toolchain_check,
+        provider=provider,
+        redact=Redactor.from_settings(settings),
     )
     engine = Engine(
         repos, checkpointer, stages, max_fix_attempts=settings.max_fix_attempts, cancels=cancels

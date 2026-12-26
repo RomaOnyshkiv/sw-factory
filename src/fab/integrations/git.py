@@ -167,6 +167,9 @@ class Git:
         await self.run(repo, "worktree", "remove", "--force", str(path))
         await self.run(repo, "worktree", "prune")
 
+    async def switch_create(self, repo: Path, branch: str) -> None:
+        await self.run(repo, "switch", "--quiet", "--create", branch)
+
     async def delete_branch(self, repo: Path, branch: str) -> None:
         await self.run(repo, "branch", "--quiet", "-D", branch)
 

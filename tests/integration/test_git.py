@@ -11,7 +11,7 @@ import pytest
 
 from fab.domain.models import Destination, Run, Source, Task
 from fab.engine import workspace as workspace_mod
-from fab.engine.nodes.deliver import _message
+from fab.engine.nodes.deliver import _message, _title
 from fab.engine.workspace import (
     LocalWorkspaces,
     ScratchWorkspaces,
@@ -170,8 +170,8 @@ async def test_scratch_workspace_is_a_repository_once(tmp_path: Path) -> None:
 async def test_commit_message_variants(tmp_path: Path) -> None:
     jira = task_for(tmp_path, Source.jira("ABC-7"))
     run = Run.new(task_id=jira.id, attempt_no=1)
-    assert (await _message(jira, run, tmp_path)).startswith("ABC-7\n")
+    assert _message(await _title(jira, tmp_path), jira, run).startswith("ABC-7\n")
     (tmp_path / ".fab").mkdir()
     (tmp_path / ".fab" / "requirements.md").write_text("# " + "word " * 30 + "\n")
-    long = (await _message(jira, run, tmp_path)).splitlines()[0]
+    long = _message(await _title(jira, tmp_path), jira, run).splitlines()[0]
     assert long.startswith("ABC-7: word word") and long.endswith("…") and len(long) == 72
