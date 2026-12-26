@@ -1,0 +1,80 @@
+#main {
+    height: 1fr;
+}
+
+#tasks {
+    width: 2fr;
+    height: 1fr;
+    border: round $primary;
+}
+
+#side {
+    width: 3fr;
+}
+
+#detail-box {
+    height: 3fr;
+    border: round $secondary;
+    padding: 0 1;
+}
+
+#detail {
+    height: auto;
+}
+
+#log {
+    height: 2fr;
+    border: round $secondary;
+}
+
+#status {
+    height: 1;
+    padding: 0 1;
+    background: $boost;
+}
+
+ModalScreen {
+    align: center middle;
+}
+
+#dialog {
+    width: 80%;
+    max-width: 110;
+    height: auto;
+    max-height: 90%;
+    border: thick $primary;
+    background: $surface;
+    padding: 1 2;
+}
+
+#dialog .title {
+    text-style: bold;
+    margin-bottom: 1;
+}
+
+#questions, #context {
+    max-height: 20;
+    overflow-y: auto;
+    margin-bottom: 1;
+}
+
+#answer {
+    height: 8;
+}
+
+#error {
+    color: $error;
+}
+
+.buttons {
+    height: auto;
+    margin-top: 1;
+}
+
+.buttons Button {
+    margin-right: 2;
+}
+
+#status.error {
+    color: $error;
+}

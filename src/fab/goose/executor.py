@@ -175,6 +175,11 @@ class LocalGooseExecutor:
             done, _ = await asyncio.wait(
                 watchers, timeout=self.timeout_s, return_when=asyncio.FIRST_COMPLETED
             )
+        except asyncio.CancelledError:  # the driving task itself was cancelled (shutdown)
+            kill_group(proc.pid, signal.SIGKILL)
+            pump.cancel()
+            waiter.cancel()
+            raise
         finally:
             if canceller is not None:
                 canceller.cancel()

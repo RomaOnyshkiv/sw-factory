@@ -101,30 +101,30 @@
 
 ## Phase 4: Channels
 
-- [ ] **T14: REST API** (M)
+- [x] **T14: REST API** (M)
   - Acceptance: all endpoints in SPEC §4 under `/api/v1` with bearer auth (`FAB_API_KEYS`, constant-time comparison); `/healthz` and `/readyz` need no auth (`/readyz` checks Mongo); a multipart file upload works; errors use the RFC 7807 format; OpenAPI is at `/docs`.
   - Verify: `uv run pytest tests/integration/test_api.py`
   - Deps: T13 · Files: `src/fab/api/app.py`, `api/auth.py`, `api/routes/tasks.py`, `api/routes/stacks.py`, tests
 
-- [ ] **T15: Logs streaming + artifacts** (S)
+- [x] **T15: Logs streaming + artifacts** (S)
   - Acceptance: `GET /tasks/{id}/logs` returns the text tail, and with `?follow=1` an SSE stream; `GET /tasks/{id}/artifacts/{name}` streams the file after checking the path stays inside the run directory; logs go through the secret-redaction filter.
   - Verify: `uv run pytest tests/integration/test_logs_artifacts.py`
   - Deps: T14 · Files: `src/fab/api/routes/logs.py`, `src/fab/logging.py`, tests
 
-- [ ] **T16: API client + `fab` CLI** (M)
+- [x] **T16: API client + `fab` CLI** (M)
   - Acceptance: every flag in SPEC §4 works; exactly one action per call (otherwise exit code 2); the OS user is sent as the owner; `--list` prints `id | task | status | run id`; in local mode the CLI starts the server if `/healthz` doesn't answer; the exit codes are documented.
   - Verify: `uv run pytest tests/unit/test_cli.py tests/e2e/test_cli_flow.py`
   - Deps: T14 · Files: `src/fab/client.py`, `src/fab/cli/main.py`, `src/fab/cli/render.py`, tests
 
-- [ ] **T17: TUI** (M)
+- [x] **T17: TUI** (M)
   - Acceptance: `fab --tui` shows a live task table (`id | task | status | run id`), a detail pane (timeline, checks, pending question) and log follow; you can answer, approve, reject and cancel from dialogs.
   - Verify: `uv run pytest tests/unit/test_tui.py` (Textual `Pilot`), plus a manual check
   - Deps: T16 · Files: `src/fab/tui/app.py`, `tui/widgets.py`, `tui/app.tcss`, tests
 
-- [ ] **T18: Notifications** (S)
+- [x] **T18: Notifications** (S)
   - Acceptance: on `awaiting_input`, `awaiting_approval`, `completed` and `failed`, a webhook POST is sent (JSON, 3 retries with backoff, never blocks the run), and in local mode a desktop notification when `FAB_DESKTOP_NOTIFY=true`.
   - Verify: `uv run pytest tests/integration/test_notify.py` (respx)
-  - Deps: T13 · Files: `src/fab/notify/notifier.py`, wiring in `services/tasks.py`, tests
+  - Deps: T13 · Files: `src/fab/notify/notifier.py`, wired as an observer on `TaskRepo.transition` (the engine changes status there, not in `services/tasks.py`), tests
 
 ### ✅ Checkpoint 4: SC-4, 7 and 11 pass through CLI, TUI and REST
 

@@ -50,6 +50,7 @@ from fab.engine.results import (
     StageFailed,
     Stages,
 )
+from fab.logging import run_context
 
 log = logging.getLogger("fab.engine")
 
@@ -144,7 +145,9 @@ class Engine:
         await self.repos.runs.insert(run)
         await self.repos.tasks.update(task_id, current_run_id=run.id)
         initial: RunState = {"task_id": task_id, "run_id": run.id, "fix_attempt": 0}
-        await self.graph.ainvoke(initial, _config(run.id))
+        with run_context(task_id, run.id):
+            log.info("run %s (attempt %d) of task %s started", run.id, attempt, task_id)
+            await self.graph.ainvoke(initial, _config(run.id))
         return await self._outcome(task_id, run.id)
 
     async def answer(self, task_id: str, text: str, *, by: str) -> RunOutcome:
@@ -196,7 +199,9 @@ class Engine:
             task_id, task.status, Status.CANCELLED, run_id=task.current_run_id
         )
         if task.current_run_id is not None:
-            await self._cleanup(task_id, task.current_run_id)
+            with run_context(task_id, task.current_run_id):
+                log.info("run %s cancelled by %s", task.current_run_id, by)
+                await self._cleanup(task_id, task.current_run_id)
 
     # --- helpers ------------------------------------------------------------------------------
 
@@ -208,7 +213,9 @@ class Engine:
 
     async def _resume(self, task_id: str, run_id: str) -> RunOutcome:
         resume: Command[Any] = Command(resume=True)
-        await self.graph.ainvoke(resume, _config(run_id))
+        with run_context(task_id, run_id):
+            log.info("run %s resumed", run_id)
+            await self.graph.ainvoke(resume, _config(run_id))
         return await self._outcome(task_id, run_id)
 
     async def _outcome(self, task_id: str, run_id: str) -> RunOutcome:
@@ -234,6 +241,7 @@ class Engine:
                 return
             await self.repos.runs.end_stage(run_id, last.stage, StageOutcome.SUCCEEDED)
         await self.repos.runs.start_stage(run_id, stage)
+        log.info("stage %s started", stage.value)
 
     async def _stop(self, state: RunState) -> RunState | None:
         """Route to the end if someone asked to cancel (checked before every stage)."""
@@ -397,9 +405,9 @@ class Engine:
             result: Done = await self.stages.deliver(self._context(state, Stage.DELIVER))
         except Exception as exc:  # noqa: BLE001
             return self._crash(Stage.DELIVER, exc)
-        del result
         await self.repos.runs.end_stage(state["run_id"], Stage.DELIVER, StageOutcome.SUCCEEDED)
         await self._enter(state, Status.COMPLETED)
+        log.info("run %s completed: %s", state["run_id"], result.summary)
         return {"route": "end"}
 
     async def _fail(self, state: RunState) -> RunState:
@@ -414,6 +422,7 @@ class Engine:
             error = f"{error} (cleanup failed: {problem})"
         await self.repos.runs.update(state["run_id"], error=error)
         await self._enter(state, Status.CANCELLED if cancelled else Status.FAILED)
+        log.info("run %s ended %s: %s", state["run_id"], outcome.value, error)
         self.cancels.drop(state["run_id"])
         return {"route": "end"}
 

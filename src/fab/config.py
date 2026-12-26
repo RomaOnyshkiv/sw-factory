@@ -6,6 +6,8 @@ Single source of configuration for every component. Values come from, in increas
 
 from __future__ import annotations
 
+import contextlib
+import ipaddress
 import os
 import re
 from collections.abc import Sequence
@@ -59,6 +61,10 @@ class Settings(BaseSettings):
         default=f"default:{PLACEHOLDER_API_KEY}",
         validate_default=True,
     )
+    api_key: SecretStr | None = None
+    """Key the ``fab`` CLI/TUI sends; defaults to the first of ``FAB_API_KEYS``."""
+    api_url: str | None = None
+    """Server the CLI/TUI talks to; defaults to ``http://FAB_API_HOST:FAB_API_PORT``."""
     mongo_uri: SecretStr = SecretStr("mongodb://localhost:27017/fab")
     workspace_root: Path = Field(default=Path("~/.fab/workspaces"), validate_default=True)
 
@@ -139,6 +145,11 @@ class Settings(BaseSettings):
     def _check_runner_url(cls, value: str) -> str:
         return _require_http_url(value, allow_path=False)
 
+    @field_validator("api_url")
+    @classmethod
+    def _check_api_url(cls, value: str | None) -> str | None:
+        return None if value is None else _require_http_url(value, allow_path=False)
+
     @field_validator("webhook_url")
     @classmethod
     def _check_webhook(cls, value: SecretStr | None) -> SecretStr | None:
@@ -161,6 +172,8 @@ class Settings(BaseSettings):
     # --- cross-field rules ------------------------------------------------------------------
     @model_validator(mode="after")
     def _cross_checks(self) -> Self:
+        if not self.api_keys:
+            raise ValueError("FAB_API_KEYS needs at least one name:key pair")
         if self.hil_enabled and not self.hil_port:
             raise ValueError("FAB_HIL_PORT is required when FAB_HIL_ENABLED=true")
         jira = {
@@ -181,6 +194,24 @@ class Settings(BaseSettings):
         return self
 
     # --- helpers ----------------------------------------------------------------------------
+    @property
+    def client_key(self) -> str:
+        if self.api_key is not None:
+            return self.api_key.get_secret_value()
+        return next(iter(self.api_keys.values())).get_secret_value()
+
+    @property
+    def client_url(self) -> str:
+        if self.api_url:
+            return self.api_url.rstrip("/")
+        host = self.api_host
+        with contextlib.suppress(ValueError):
+            if ipaddress.ip_address(host).is_unspecified:  # bind-all: connect locally
+                host = "127.0.0.1"
+        if ":" in host:
+            host = f"[{host}]"
+        return f"http://{host}:{self.api_port}"
+
     @property
     def jira_configured(self) -> bool:
         return self.jira_api_token is not None

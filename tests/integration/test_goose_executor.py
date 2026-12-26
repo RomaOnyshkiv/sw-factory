@@ -160,6 +160,17 @@ async def test_cancel_event_stops_goose(fake: FakeGoose, ws: Path) -> None:
     assert_dead(fake.child_pid())
 
 
+async def test_cancelling_the_task_kills_goose(fake: FakeGoose, ws: Path) -> None:
+    """`fab --serve` shutting down cancels the driving task: goose must not outlive it."""
+    fake.set_turns({"spawn_child_sleep": 60, "sleep": 60})
+    task = asyncio.create_task(executor(fake, kill_grace_s=1).run(request(ws)))
+    await asyncio.sleep(1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 10)
+    assert_dead(fake.child_pid())
+
+
 async def test_provider_model_passed_and_secrets_not_inherited(
     fake: FakeGoose, ws: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

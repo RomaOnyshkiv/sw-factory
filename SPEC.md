@@ -101,6 +101,11 @@ plus any extra commands the project declares itself (e.g. `package.json` scripts
 - POSTs a JSON event to `FAB_WEBHOOK_URL` if set;
 - sends a desktop notification in local mode if `FAB_DESKTOP_NOTIFY=true`.
 
+How it works (T18): `notify/notifier.py` observes every committed status change in the task repository and sends each notification from its own background task, so a slow or broken receiver never blocks or fails a run.
+- **Webhook:** a JSON body `{type: "task.status_changed", ts, task_id, task, status, previous_status, run_id, owner, destination, branch, pr_url, title, message}` with header `X-Fab-Event: task.status_changed`. Network errors, 429 and 5xx are retried 3 times (after 1, 2 and 4 s). Other answers are final. Redirects are not followed. The URL is never logged.
+- **Desktop:** `osascript` on macOS (Notification Center refuses a plain Python process), D-Bus via `desktop-notifier` on Linux. Without a desktop session the failure is logged and ignored.
+- On shutdown, notifications still in flight get 5 s, then they are dropped.
+
 **US-8 Deployment modes.** The same code runs in three modes:
 - `local`: fabric runs as a host process. It uses MongoDB at `FAB_MONGO_URI` (required; the user runs Mongo themselves) and the host's `goose` binary.
 - `docker`: docker compose with images **fabric**, **goose**, plus **mongo**. They share a workspace volume.
@@ -328,6 +333,28 @@ fab --version
 ```
 Exactly one action flag is allowed per call. Combining actions is a usage error (exit code 2).
 
+- **Flags:** a flag that doesn't fit the action (`--follow` without `--logs`, `--dest` without a submit, answer text without `--answer`) is also a usage error. A submit needs exactly one of `--repo` / `--dest`; a relative `--dest` is resolved on the client. `--file` is uploaded, so the server never reads client paths. `--answer ID` takes the answer as the remaining words or from `--answer-file`. `--list` also takes `--status` and `--limit`. `--logs` takes `--tail N` (default 200).
+- **Identity:** the CLI sends `FAB_API_KEY` (default: the first key in `FAB_API_KEYS`) to `FAB_API_URL` (default `http://FAB_API_HOST:FAB_API_PORT`, with a bind-all host replaced by 127.0.0.1). It records the OS user (`getpass.getuser()`, reduced to safe characters) in `X-Fab-User`.
+- **Auto-start:** in local mode, with no `FAB_API_URL` set, a command that needs the server and finds `/healthz` silent starts `python -m fab --serve` in the background (its own session, log `~/.fab/serve.log`). It waits up to 30 s for `/healthz`. If the server exits early, the error shows the tail of that log.
+- **`--stacks` / `--doctor`** need no server in local mode: they look at this machine. In docker/k8s modes they ask `GET /stacks`, because the checks run on the server. `--doctor` exits 1 if any stack is missing tools.
+- **`--serve`:** the API and the worker in one process. It refuses a non-loopback `FAB_API_HOST` while a key is still the placeholder. fab handles SIGINT/SIGTERM itself rather than letting uvicorn re-raise them: it stops serving and claiming work, gives running runs 10 s, then aborts them. A second signal aborts at once. An aborted run is killed (goose and checks included) and ends `failed` with "fab was stopped while the task was <status>; retry the task". Tasks waiting for a human are untouched. Startup failures (Mongo unreachable, port in use, a mode without its executor) are reported and exit 3.
+- **`--tui`** opens the Textual UI, a thin client over the same `FabClient`:
+  - **Layout:** a live task table (`id | task | status | run id`, refreshed every 2 s in place, so the selection and scroll stay put); a scrollable detail pane with the same text as `--show`, but with an open question or decision first and key hints; the selected task's run log, followed over SSE.
+  - **Keys:** `a` answer (a dialog with the questions and a text area, `ctrl+s` sends), `y` approve (confirm dialog showing the plan or proposal), `n` reject (optional comment), `c` cancel (confirm), `t` retry, `r` refresh, `q` quit.
+  - **Errors:** API errors show as notifications, and an unreachable server shows in the status line; the UI never crashes on them.
+  - **Threads:** every call runs in a thread worker. The log follow checks for cancellation on each event, including SSE keep-alives.
+- **Exit codes:**
+
+  | Code | Meaning |
+  |---|---|
+  | 0 | Success; for `--logs --follow`, the run completed |
+  | 1 | The fabric refused the request (unknown task, wrong state, invalid input), a followed run ended failed or cancelled, or `--doctor` found missing tools |
+  | 2 | Usage error |
+  | 3 | No server answers, or none could be started |
+  | 4 | Server error (HTTP 5xx) |
+  | 78 | Invalid configuration |
+  | 130 | Interrupted |
+
 ### REST API (`/api/v1`, header `Authorization: Bearer <FAB_API_KEY>`)
 ```
 POST   /tasks                      {source:{type,value}, destination:{type,value}, stack?}  → 201 task
@@ -343,7 +370,17 @@ POST   /tasks/{id}/cancel
 POST   /tasks/{id}/retry
 GET    /healthz  /readyz            (no auth)
 ```
-OpenAPI is served at `/docs`. File sources are sent via `multipart/form-data`.
+OpenAPI is served at `/docs`.
+
+- **Errors** use RFC 7807 (`application/problem+json`: `type`, `title`, `status`, `detail`, `instance`; validation errors add `errors[]`). Statuses: 401 no or invalid key, 404 unknown task, 409 the task's state does not allow the request, 413 too large, 415 unsupported file or content type, 422 invalid request, 503 `/readyz` when Mongo does not answer within 2 s. Unexpected errors are a bare 500 ("see the fabric log") that shows no internals.
+- **Submitting** `POST /tasks` takes JSON (`source.type` = `prompt` | `jira`) or `multipart/form-data` with a `file` part plus `destination_type`, `destination`, optional `stack` and `summary`. A JSON `file` source is refused, because the server never reads a path a client names. An upload keeps only a sanitised base name, must have a supported suffix (`.md .markdown .txt .pdf .docx`) and is at most 20 MiB. It is stored at `FAB_WORKSPACE_ROOT/.uploads/<random>/<name>` (mode 0700) and read by intake like any file source. If the task is not created, the upload is deleted. The response is 201 with `Location`.
+- **Responses:** `GET /tasks` gives rows `{id, task, status, run_id}`. `GET /tasks/{id}` and every action give `{task, run, interaction}`, where `interaction` is the open question or approval. `reject` takes an optional `{comment}`; `approve`, `cancel` and `retry` take no body.
+- **Caller:** the matching key's *name* is the caller (`owner`, `answered_by`). A trusted client such as the `fab` CLI may send `X-Fab-User: <os user>` to record the human it acts for. That header is attribution only, not authentication: any key holder can set it. It must match `[A-Za-z0-9][A-Za-z0-9._@-]{0,63}`.
+- **Run logs:** `FAB_WORKSPACE_ROOT/<task>/<run>.log` sits beside the run's worktree, never inside it, so goose can't edit it and it is never committed. While the engine drives a run, every `fab` log record goes there: goose output (`[goose]`), check commands and results (`[check]`), and stage and run progress (`[fab]`). Lines are timestamped in UTC. Records reach the file through a context variable that the engine sets per run (`fab.logging.run_context`) and `RunLogHandler`, which `fab --serve` installs.
+- **Logs endpoint:** `GET /tasks/{id}/logs?tail=200&run=` returns the last `tail` lines (0–10000) as `text/plain`. It shows the current run unless `run=` names another run of the same task. `follow=1` gives Server-Sent Events: the tail first, then each new line as `data:`, a `: keep-alive` comment every 15 s, and finally `event: end` with the task's status once the task is terminal or a newer run took over. Before a task's first run starts, `follow` waits for it.
+- **Redaction:** before a line is written to the run log or the console, the values of every configured secret (API keys, the Mongo password, `GITHUB_TOKEN`, `JIRA_API_TOKEN`, the webhook URL) and common token shapes (GitHub, `sk-…`, Slack, AWS, Google keys, `Authorization:` and bearer values, URL passwords, `password=`/`token:`-style pairs) are replaced with `[REDACTED]`. The logs endpoint redacts again when it serves a log.
+- **Artifacts:** `GET /tasks/{id}/artifacts/{name}?run=` downloads an artifact recorded on the run, as `application/octet-stream` with `Content-Disposition: attachment` and `nosniff`. The resolved path, symlinks included, must lie inside `FAB_WORKSPACE_ROOT/<task>`; anything else is a 404 and is logged. A recorded artifact that is missing from disk is a 410.
+- The app (`fab.api.app.create_app(runtime, settings)`) serves the API only. `fab --serve` (T16) runs the worker beside it.
 
 ### Authentication
 - **CLI/TUI:** the user identity is the local OS user (`getpass.getuser()`), recorded as `owner` / `answered_by`.
@@ -357,6 +394,8 @@ FAB_MODE=local                     # local | docker | k8s
 FAB_API_HOST=127.0.0.1
 FAB_API_PORT=8420
 FAB_API_KEYS=default:change-me
+FAB_API_KEY=                       # key the CLI/TUI sends; empty → first of FAB_API_KEYS
+FAB_API_URL=                       # server the CLI/TUI uses; empty → http://FAB_API_HOST:FAB_API_PORT
 FAB_MONGO_URI=mongodb://localhost:27017/fab
 FAB_WORKSPACE_ROOT=~/.fab/workspaces
 FAB_MAX_FIX_ATTEMPTS=3

@@ -11,7 +11,8 @@ Rules:
 from __future__ import annotations
 
 import builtins
-from collections.abc import Iterable
+import logging
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import PurePath
@@ -38,6 +39,8 @@ from fab.domain.models import (
     utc_now,
 )
 from fab.domain.transitions import HUMAN_WAIT, assert_transition
+
+_log = logging.getLogger("fab.db")
 
 _PROTECTED = frozenset({"id", "_id", "status"})
 _HUMAN_WAIT = sorted(s.value for s in HUMAN_WAIT)
@@ -125,12 +128,18 @@ class EventRepo(_Repo):
 # --- tasks ------------------------------------------------------------------------------------
 
 
+TransitionObserver = Callable[[Task, Status], None]
+"""Called with the task after a committed transition and the status it left. It must not
+block: the notifier only schedules its work."""
+
+
 class TaskRepo(_Repo):
     collection_name = "tasks"
 
     def __init__(self, db: AsyncDatabase[Doc]) -> None:
         super().__init__(db)
         self.events = EventRepo(db)
+        self.observers: list[TransitionObserver] = []
 
     async def insert(self, task: Task) -> None:
         await self.col.insert_one(_to_doc(task))
@@ -189,7 +198,13 @@ class TaskRepo(_Repo):
                 now=ts,
             )
         )
-        return _from_doc(Task, doc)
+        task = _from_doc(Task, doc)
+        for observe in self.observers:
+            try:
+                observe(task, expected)
+            except Exception:  # an observer must never undo or fail a committed transition
+                _log.exception("transition observer failed for task %s", task_id)
+        return task
 
     async def update(self, task_id: str, *, now: datetime | None = None, **fields: Any) -> Task:
         """Set non-status fields (branch, pr_url, stack, current_run_id, ...)."""
@@ -475,7 +490,12 @@ class Repos:
     """All repositories over one database."""
 
     def __init__(self, db: AsyncDatabase[Doc]) -> None:
+        self.db = db
         self.tasks = TaskRepo(db)
         self.runs = RunRepo(db)
         self.interactions = InteractionRepo(db)
         self.events = EventRepo(db)
+
+    async def ping(self) -> None:
+        """Raise if MongoDB does not answer (``/readyz``)."""
+        await self.db.command("ping")

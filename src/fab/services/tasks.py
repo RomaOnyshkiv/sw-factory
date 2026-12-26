@@ -30,6 +30,18 @@ class TaskError(Exception):
     """A request that cannot be honoured; the message is meant for the user."""
 
 
+class TaskNotFound(TaskError):
+    pass
+
+
+class TaskInvalid(TaskError):
+    """The request itself is wrong (unknown stack, empty answer, ...)."""
+
+
+class TaskConflict(TaskError):
+    """The task is not in a state that allows the request."""
+
+
 class TaskService:
     def __init__(self, repos: Repos, engine: Engine, *, registry: Registry | None = None) -> None:
         self.repos = repos
@@ -42,7 +54,7 @@ class TaskService:
         try:
             return await self.repos.tasks.get(task_id)
         except NotFound:
-            raise TaskError(f"no task {task_id}") from None
+            raise TaskNotFound(f"no task {task_id}") from None
 
     async def list(self, *, status: Status | None = None, limit: int = 100) -> list[Task]:
         return await self.repos.tasks.list(status=status, limit=limit)
@@ -63,7 +75,7 @@ class TaskService:
             try:
                 self.registry.get(stack)
             except StackError as exc:
-                raise TaskError(str(exc)) from None
+                raise TaskInvalid(str(exc)) from None
         task = Task.new(
             source=source, destination=destination, owner=owner, summary=summary, stack=stack
         )
@@ -74,7 +86,9 @@ class TaskService:
         """Answer the task's open clarification; a worker then resumes the run."""
         it = await self._open(task_id)
         if it.kind is not InteractionKind.CLARIFICATION:
-            raise TaskError(f"task {task_id} waits for a decision ({it.kind.value}), not an answer")
+            raise TaskConflict(
+                f"task {task_id} waits for a decision ({it.kind.value}), not an answer"
+            )
         return await self._record(task_id, it, text, by)
 
     async def decide(
@@ -83,7 +97,9 @@ class TaskService:
         """Approve or reject the task's open approval (plan, scope expansion, flash)."""
         it = await self._open(task_id)
         if it.kind is InteractionKind.CLARIFICATION:
-            raise TaskError(f"task {task_id} waits for an answer to its questions, not a decision")
+            raise TaskConflict(
+                f"task {task_id} waits for an answer to its questions, not a decision"
+            )
         return await self._record(task_id, it, encode_decision(approved, comment), by)
 
     async def cancel(self, task_id: str, *, by: str) -> Task:
@@ -91,7 +107,7 @@ class TaskService:
         queued or waits for a human is cancelled at once."""
         task = await self.get(task_id)
         if task.status in TERMINAL:
-            raise TaskError(f"task {task_id} is already {task.status.value}")
+            raise TaskConflict(f"task {task_id} is already {task.status.value}")
         task = await self.repos.tasks.request_cancel(task_id, by)  # no worker claims it from now
         driven = task.claimed_until is not None and task.claimed_until > utc_now()
         if not driven and task.status not in TERMINAL:
@@ -104,7 +120,7 @@ class TaskService:
         """Queue a failed or cancelled task again; the worker starts a new run (new run id)."""
         task = await self.get(task_id)
         if task.status not in RETRYABLE:
-            raise TaskError(
+            raise TaskConflict(
                 f"task {task_id} is {task.status.value}; only failed or cancelled tasks can be "
                 "retried"
             )
@@ -118,7 +134,7 @@ class TaskService:
                 pending_resume=False,
             )
         except ConcurrentUpdate as exc:
-            raise TaskError(str(exc)) from None
+            raise TaskConflict(str(exc)) from None
 
     # --- helpers --------------------------------------------------------------------------------
 
@@ -126,15 +142,15 @@ class TaskService:
         await self.get(task_id)
         it = await self.repos.interactions.open_for_task(task_id)
         if it is None:
-            raise TaskError(f"task {task_id} has no open question or approval")
+            raise TaskConflict(f"task {task_id} has no open question or approval")
         return it
 
     async def _record(self, task_id: str, it: Interaction, answer: str, by: str) -> Task:
         try:
             await self.repos.interactions.answer(it.id, answer, by=by)
         except AlreadyAnswered:
-            raise TaskError(f"task {task_id}: this was already answered") from None
+            raise TaskConflict(f"task {task_id}: this was already answered") from None
         except ValueError as exc:  # e.g. an empty answer
-            raise TaskError(str(exc)) from None
+            raise TaskInvalid(str(exc)) from None
         await self.repos.tasks.request_resume(task_id)
         return await self.get(task_id)

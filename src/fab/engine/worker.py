@@ -22,6 +22,7 @@ import os
 import secrets
 import socket
 import time
+from typing import Any
 
 from fab.db.repos import Repos
 from fab.domain.models import Status, Task
@@ -111,6 +112,44 @@ class Worker:
                 raise TimeoutError(f"worker still busy with {self.running} after {timeout_s:g}s")
             await asyncio.wait(list(self._running.values()), timeout=self.poll_s)
             self._reap()
+
+    async def stop(
+        self,
+        stop: asyncio.Event,
+        runner: asyncio.Task[None],
+        *,
+        grace_s: float,
+        force: asyncio.Event | None = None,
+    ) -> None:
+        """Shut down: stop claiming, give running runs ``grace_s`` to finish, then abort them.
+
+        An aborted run is ended ``failed`` at once ("retry the task"); goose and running checks
+        are killed by the cancellation. Tasks waiting for a human are untouched.
+        """
+        stop.set()
+        waits: set[asyncio.Future[Any]] = {asyncio.ensure_future(asyncio.shield(runner))}
+        if force is not None:
+            waits.add(asyncio.ensure_future(force.wait()))
+        _, pending = await asyncio.wait(waits, timeout=grace_s, return_when=asyncio.FIRST_COMPLETED)
+        for fut in pending:
+            fut.cancel()
+        if runner.done():
+            return
+        aborted = list(self._running)
+        for job in self._running.values():
+            job.cancel()
+        await asyncio.gather(*self._running.values(), return_exceptions=True)
+        self._reap()
+        runner.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await runner
+        for task_id in aborted:
+            task = await self.repos.tasks.get(task_id)
+            log.warning("aborted the run of task %s (%s) on shutdown", task_id, task.status.value)
+            await self.engine.abandon(
+                task_id, f"fab was stopped while the task was {task.status.value}; retry the task"
+            )
+            await self.repos.tasks.release(task_id, self.worker_id)
 
     # --- recovery -------------------------------------------------------------------------------
 
