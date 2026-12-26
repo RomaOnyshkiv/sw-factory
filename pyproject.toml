@@ -33,6 +33,7 @@ dependencies = [
 fab = "fab.cli.main:cli"
 
 [project.entry-points."fab.stacks"]
+python = "fab.stacks.python:PythonProfile"
 
 [dependency-groups]
 dev = [
@@ -83,6 +84,7 @@ asyncio_default_fixture_loop_scope = "function"
 markers = [
     "integration: needs external services (Mongo via testcontainers)",
     "e2e: end-to-end flows",
+    "stack_python: runs the real python toolchain (uv) on sample projects",
 ]
 
 [tool.coverage.run]

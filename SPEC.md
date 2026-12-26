@@ -132,7 +132,7 @@ These are the stacks of the *generated* software, not of the fabric itself. Each
 
 | Stack id | Detection (existing repo) | Build | Unit | Integration / e2e | Static analysis |
 |---|---|---|---|---|---|
-| `python` | `pyproject.toml`, `requirements*.txt`, `setup.py` | `uv sync` (fallback `pip install -e .`) | `pytest tests/unit` (or `pytest -m "not integration and not e2e"`) | `pytest -m integration`, `pytest -m e2e` | `ruff check`, `ruff format --check`, `mypy`, `bandit -r` |
+| `python` | `pyproject.toml`, `requirements*.txt`, `setup.py` | `uv sync` (no `[project]` table: `uv venv` + `uv pip install` of requirements / `-e .`) | `pytest tests/unit` (or `pytest -m "not integration and not e2e"`) | `pytest -m integration`, `pytest -m e2e` | `ruff check`, `ruff format --check`, `mypy`, `bandit -r` |
 | `java` | `pom.xml`, `build.gradle(.kts)` | `./mvnw -B package -DskipTests` / `./gradlew assemble` (wrapper preferred) | `mvn test` / `gradle test` (JUnit 5) | `mvn verify` (failsafe) / `gradle integrationTest` if present | `spotbugs`, `checkstyle`, `pmd` if configured, else `mvn -B verify -Dspotbugs` defaults; JDK 21 |
 | `node` | `package.json` (pm from lockfile: npm/pnpm/yarn) | `<pm> ci` + `<pm> run build` if present | `<pm> test` (jest/vitest) | `<pm> run test:integration`, `<pm> run test:e2e` (Playwright) if present | `eslint`, `tsc --noEmit` (if TS), `<pm> audit --audit-level=high` |
 | `rust` | `Cargo.toml` | `cargo build --locked` | `cargo test --lib --bins` | `cargo test --tests` (`tests/` dir) | `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo audit` |
@@ -194,12 +194,13 @@ Each target stack is one module in `src/fab/stacks/` implementing a `StackProfil
 ```python
 class StackProfile(Protocol):
     id: str                                   # "rust", "esp32-idf", ...
-    toolchain: list[str]                      # binaries that must exist, e.g. ["cargo", "rustc"]
+    toolchain: tuple[str, ...]                # binaries that must exist, e.g. ("cargo", "rustc")
     def detect(self, workspace: Path) -> bool: ...
-    def checks(self, workspace: Path) -> list[Check]: ...   # build/unit/integration/e2e/static, in order
+    def checks(self, workspace: Path) -> list[CheckSpec]: ...  # build/unit/integration/e2e/static, in order
     def prompt_context(self) -> str: ...      # stack-specific guidance injected into goose prompts
 ```
 - Profiles are registered via the `fab.stacks` Python entry-point group, so new languages can also come from separate packages.
+- `CheckSpec` is a *planned* check (name, kind, argv, accepted exit codes, timeout). The engine's `CheckRunner` runs it and records a `Check` on the run. Optional suites (integration/e2e) may accept "no tests collected" as a pass; the unit suite never does. A failed build check stops the remaining checks.
 - Each profile has a matching toolchain installer `deploy/toolchains/<id>.sh` used by the goose image build.
 - `fab --doctor` lists every profile and whether its toolchain is available in the current mode.
 - `FAB_ENABLED_STACKS` (default: all) limits which stacks are accepted.

@@ -59,7 +59,7 @@
 
 ## Phase 3: Happy path (prompt → python → local)
 
-- [ ] **T7: Stack profile base, registry, python profile** (M)
+- [x] **T7: Stack profile base, registry, python profile** (M)
   - Acceptance: `StackProfile` protocol plus `Check` model; a registry loads profiles from the `fab.stacks` entry points and filters them by `FAB_ENABLED_STACKS`; the `python` profile detects projects and builds its check list per SPEC §2a; `doctor()` reports which tools are missing; checks are run by `CheckRunner` (argument lists, timeout, log tail).
   - Verify: `uv run pytest tests/unit/test_stacks_registry.py tests/stacks/test_python.py` (sample `passing`/`failing` projects)
   - Deps: T3 · Files: `src/fab/stacks/base.py`, `registry.py`, `python.py`, `src/fab/engine/checks.py`, `tests/fixtures/sample_projects/python/*`

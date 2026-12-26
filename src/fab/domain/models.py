@@ -237,12 +237,15 @@ class Check(_Model):
     command: list[str] = Field(min_length=1)
     """Argument vector; never a shell string (SPEC §8)."""
     exit_code: int
+    ok_exit_codes: list[int] = Field(default_factory=lambda: [0], min_length=1)
+    """Exit codes that count as a pass, e.g. pytest's 5 ("no tests collected") for optional
+    suites."""
     duration_s: float = Field(ge=0)
     log_tail: str = ""
 
     @property
     def passed(self) -> bool:
-        return self.exit_code == 0
+        return self.exit_code in self.ok_exit_codes
 
 
 class Artifact(_Model):
