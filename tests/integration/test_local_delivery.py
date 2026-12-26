@@ -25,7 +25,7 @@ from fab.engine.graph import Engine, RunOutcome
 from fab.engine.nodes.deliver import DeliverStage
 from fab.engine.results import StageContext, StageFailed
 from fab.engine.stages import GooseStages
-from fab.engine.workspace import LocalWorkspaces, run_dir
+from fab.engine.workspace import NO_PROVIDER, DestinationWorkspaces, LocalWorkspaces, run_dir
 from fab.goose.executor import LocalGooseExecutor
 from fab.integrations.sources import SourceLoader
 from fab.stacks.registry import Registry
@@ -125,7 +125,7 @@ def make_harness(db: Db, checkpointer: MongoDBSaver, tmp_path: Path) -> Any:
             repos,
             registry=Registry([ToyProfile()]),
             executor=LocalGooseExecutor(goose_bin=str(goose.bin), timeout_s=60, kill_grace_s=1),
-            workspaces=LocalWorkspaces(root),
+            workspaces=DestinationWorkspaces(LocalWorkspaces(root), None),
             loader=SourceLoader(),
             max_fix_attempts=3,
             checks=LocalCheckRunner(default_timeout_s=120, kill_grace_s=1),
@@ -376,13 +376,12 @@ async def test_destination_that_is_a_file_is_refused(make_harness: Any, dest: Pa
     assert await h.error(out) == f"plan failed: destination {dest} exists and is not a directory"
 
 
-async def test_repository_destinations_wait_for_t19(make_harness: Any) -> None:
+async def test_repository_destinations_need_a_github_token(make_harness: Any) -> None:
     h: Harness = make_harness()
 
     _, out = await h.run("https://github.com/acme/app")
 
-    error = await h.error(out)
-    assert error is not None and "repository destinations are not supported yet" in error
+    assert await h.error(out) == f"plan failed: {NO_PROVIDER}"
 
 
 async def test_deliver_refuses_without_a_passing_verify(make_harness: Any, dest: Path) -> None:
@@ -427,13 +426,15 @@ async def test_rejected_delivery_commit_fails_and_keeps_the_work_as_a_patch(
     assert not run_dir(h.root, task.id, out.run_id).exists()
 
 
-async def test_deliver_refuses_repository_destinations(make_harness: Any, dest: Path) -> None:
+async def test_deliver_refuses_repository_destinations_without_a_provider(
+    make_harness: Any, dest: Path
+) -> None:
     h: Harness = make_harness()
     task = await h.task("https://github.com/acme/app")
     run = Run.new(task_id=task.id, attempt_no=1)
     await h.repos.runs.insert(run)
 
-    with pytest.raises(StageFailed, match="repository destinations are not supported yet"):
+    with pytest.raises(StageFailed, match="need GITHUB_TOKEN"):
         await DeliverStage(h.repos, LocalWorkspaces(h.root))(
             StageContext(task_id=task.id, run_id=run.id)
         )

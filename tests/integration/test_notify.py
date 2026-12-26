@@ -28,6 +28,7 @@ from fab.engine.results import Done, NeedInput, VerifyReport
 from fab.engine.worker import Worker
 from fab.notify.notifier import (
     EVENT_TYPE,
+    NOTIFY_ON,
     DesktopSink,
     Notifier,
     WebhookSink,
@@ -62,6 +63,7 @@ class Recorder:
     """A sink that keeps what it was sent; ``gate`` holds it to prove nothing waits on it."""
 
     name = "recorder"
+    statuses = NOTIFY_ON
 
     def __init__(self, gate: asyncio.Event | None = None) -> None:
         self.sent: list[dict[str, Any]] = []
@@ -347,6 +349,7 @@ async def test_a_broken_observer_or_sink_does_not_fail_the_transition(
 
     class Broken:
         name = "broken"
+        statuses = NOTIFY_ON
 
         async def send(self, task: Task, payload: dict[str, Any]) -> None:
             raise RuntimeError("sink down")
@@ -363,6 +366,40 @@ async def test_a_broken_observer_or_sink_does_not_fail_the_transition(
     assert moved.status is Status.FAILED
     assert (await repos.tasks.get(task.id)).status is Status.FAILED
     assert "observer failed" in caplog.text and "broken notification" in caplog.text
+
+
+async def test_one_sink_gets_one_tasks_notifications_in_order(db: Db) -> None:
+    """Regression (T20 manual run): Jira's "In Progress" landed after the next notification."""
+    repos = Repos(db)
+    first_gate = asyncio.Event()
+    order: list[tuple[str, str]] = []
+
+    class Slow:
+        name = "slow"
+        statuses = NOTIFY_ON
+
+        async def send(self, task: Task, payload: dict[str, Any]) -> None:
+            if payload["status"] == "awaiting_approval":
+                await first_gate.wait()
+            order.append((task.id, payload["status"]))
+
+    notifier = Notifier([Slow()])
+    repos.tasks.observers.append(notifier.observe)
+    a, b = new_task(), new_task()
+    for t in (a, b):
+        await repos.tasks.insert(t)
+    await repos.tasks.transition(a.id, Status.QUEUED, Status.PLANNING)
+    await repos.tasks.transition(a.id, Status.PLANNING, Status.AWAITING_APPROVAL)  # held
+    await repos.tasks.transition(a.id, Status.AWAITING_APPROVAL, Status.CANCELLED)
+    await repos.tasks.transition(b.id, Status.QUEUED, Status.FAILED)
+    await repos.tasks.transition(a.id, Status.CANCELLED, Status.QUEUED)
+    await repos.tasks.transition(a.id, Status.QUEUED, Status.FAILED)
+    await asyncio.sleep(0.05)
+    assert order == [(b.id, "failed")]  # b never waits for a; a's "failed" waits its turn
+    first_gate.set()
+    await settle(notifier)
+    assert order == [(b.id, "failed"), (a.id, "awaiting_approval"), (a.id, "failed")]
+    assert notifier._last == {}
 
 
 async def test_shutdown_drops_notifications_still_in_flight(

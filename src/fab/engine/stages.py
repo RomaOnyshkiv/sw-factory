@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from collections.abc import Callable
 from pathlib import Path
 
 from fab.db.repos import Repos
@@ -20,6 +21,7 @@ from fab.engine.results import Done, NeedInput, NeedScopeApproval, StageContext,
 from fab.engine.workspace import WorkspaceProvider
 from fab.goose.executor import GooseExecutor
 from fab.integrations.git import Git
+from fab.integrations.git_provider import GitProvider
 from fab.integrations.sources import SourceLoader
 from fab.stacks.base import doctor
 from fab.stacks.registry import Registry
@@ -38,6 +40,8 @@ class GooseStages:
         checks: CheckRunner | None = None,
         git: Git | None = None,
         toolchain_check: ToolchainCheck = doctor,
+        provider: GitProvider | None = None,
+        redact: Callable[[str], str] | None = None,
     ) -> None:
         self.repos = repos
         self.workspaces = workspaces
@@ -50,7 +54,7 @@ class GooseStages:
         )
         self._verify = VerifyStage(repos, intake, checks=checks)
         self._fix = FixStage(repos, intake, executor, max_fix_attempts=max_fix_attempts, git=git)
-        self._deliver = DeliverStage(repos, workspaces, git)
+        self._deliver = DeliverStage(repos, workspaces, git, provider=provider, redact=redact)
 
     async def plan(self, ctx: StageContext) -> Done | NeedInput:
         return await self._plan(ctx)

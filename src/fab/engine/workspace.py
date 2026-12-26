@@ -6,6 +6,10 @@ Every workspace is a git work tree, so FIX can tell which files goose changed.
   destination repository on the task's feature branch, inside the run directory. The user's own
   checkout is never touched. A destination that is not a repository yet is ``git init``-ed with a
   ``baseline`` commit on ``main`` first; a missing or empty one is created.
+- :class:`RepoWorkspaces` (SPEC US-5, repository destination): the run clones the repository
+  into its run directory and works on a new ``feature/...`` branch whose name is free on the
+  remote too. Delivery pushes it (T19); the clone is removed when the run ends.
+- :class:`DestinationWorkspaces` picks one of the two by the task's destination.
 - :class:`ScratchWorkspaces`: a fresh repository per run, for tests and dry runs.
 
 ``release`` ends a run's use of its workspace. The worktree goes away and the branch stays if
@@ -16,6 +20,7 @@ untouched branch is deleted, so a retry can use the name again.
 from __future__ import annotations
 
 import asyncio
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -25,6 +30,7 @@ from fab.domain.models import Run, Task
 from fab.domain.naming import branch_name
 from fab.goose.protocol import FAB_DIR
 from fab.integrations.git import Git, GitError
+from fab.integrations.git_provider import GitProvider, ProviderError, RepoRef
 
 MAX_BRANCH_SUFFIX = 99
 
@@ -157,7 +163,7 @@ class LocalWorkspaces:
     async def _repository(self, task: Task) -> tuple[Path, list[str]]:
         """The destination as a repository root, creating and initialising it when needed."""
         if task.destination.type is not DestinationType.LOCAL:
-            raise WorkspaceError("repository destinations are not supported yet (clone + PR: T19)")
+            raise WorkspaceError("LocalWorkspaces only handles local destinations")
         dest = Path(task.destination.value)
         if await asyncio.to_thread(dest.exists) and not await asyncio.to_thread(dest.is_dir):
             raise WorkspaceError(f"destination {dest} exists and is not a directory")
@@ -196,3 +202,91 @@ class LocalWorkspaces:
             if not await self.git.branch_exists(repo, candidate):
                 return candidate
         raise WorkspaceError(f"branch {branch} and all its numbered variants already exist")
+
+
+class RepoWorkspaces:
+    """A clone of the destination repository per run, on a new feature branch."""
+
+    def __init__(self, root: Path, provider: GitProvider, git: Git | None = None) -> None:
+        self.root = root
+        self.provider = provider
+        self.git = git or Git()
+
+    async def prepare(self, task: Task, run: Run, *, title: str) -> Workspace:
+        if task.destination.type is not DestinationType.REPO:
+            raise WorkspaceError("RepoWorkspaces only handles repository destinations")
+        path = run_dir(self.root, task.id, run.id)
+        if run.workspace_path is not None and await asyncio.to_thread(path.is_dir):
+            return Workspace(path, task.branch, run.base_commit)  # resumed
+        repo = _repo_ref(task)
+        await asyncio.to_thread(shutil.rmtree, path, ignore_errors=True)  # a half-made clone
+        await asyncio.to_thread(path.parent.mkdir, parents=True, exist_ok=True)
+        try:
+            await self.provider.clone(repo, path)
+            base = await self.git.head(path)
+            if base is None:
+                raise WorkspaceError(f"{repo.slug} has no commits yet: push something first")
+            branch = await self._free_branch(repo, task.branch or branch_for(task, title))
+            await self.git.switch_create(path, branch)
+        except (ProviderError, GitError) as exc:
+            await asyncio.to_thread(shutil.rmtree, path, ignore_errors=True)
+            raise WorkspaceError(str(exc)) from exc
+        except WorkspaceError:
+            await asyncio.to_thread(shutil.rmtree, path, ignore_errors=True)
+            raise
+        await asyncio.to_thread(init_fab_dir, path)
+        return Workspace(path, branch, base)
+
+    async def release(self, task: Task, run: Run, *, delivered: bool) -> Path | None:
+        """Remove the clone; undelivered work is kept as ``<run>.patch`` first."""
+        path = run_dir(self.root, task.id, run.id)
+        if not await asyncio.to_thread(path.is_dir):
+            return None
+        patch: Path | None = None
+        if not delivered and run.base_commit:
+            diff = await self.git.patch(path, run.base_commit)
+            if diff.strip():
+                patch = path.parent / f"{run.id}.patch"
+                await asyncio.to_thread(patch.write_text, diff, encoding="utf-8")
+        await asyncio.to_thread(shutil.rmtree, path)
+        return patch
+
+    async def _free_branch(self, repo: RepoRef, branch: str) -> str:
+        if not await self.provider.branch_exists(repo, branch):
+            return branch
+        for n in range(2, MAX_BRANCH_SUFFIX + 1):
+            candidate = f"{branch}_{n}"
+            if not await self.provider.branch_exists(repo, candidate):
+                return candidate
+        raise WorkspaceError(f"branch {branch} and all its numbered variants already exist")
+
+
+NO_PROVIDER = "repository destinations need GITHUB_TOKEN in .env"
+
+
+class DestinationWorkspaces:
+    """Local destinations get a worktree, repository destinations a clone."""
+
+    def __init__(self, local: WorkspaceProvider, repo: WorkspaceProvider | None) -> None:
+        self.local = local
+        self.repo = repo
+
+    def _for(self, task: Task) -> WorkspaceProvider:
+        if task.destination.type is DestinationType.LOCAL:
+            return self.local
+        if self.repo is None:
+            raise WorkspaceError(NO_PROVIDER)
+        return self.repo
+
+    async def prepare(self, task: Task, run: Run, *, title: str) -> Workspace:
+        return await self._for(task).prepare(task, run, title=title)
+
+    async def release(self, task: Task, run: Run, *, delivered: bool) -> Path | None:
+        return await self._for(task).release(task, run, delivered=delivered)
+
+
+def _repo_ref(task: Task) -> RepoRef:
+    try:
+        return RepoRef.from_url(task.destination.value)
+    except ProviderError as exc:
+        raise WorkspaceError(str(exc)) from exc

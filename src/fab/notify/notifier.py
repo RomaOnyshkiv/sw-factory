@@ -8,6 +8,7 @@ delivery problems are logged and dropped.
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import os
 import shutil
@@ -76,6 +77,8 @@ def event(task: Task, previous: Status, *, now: datetime | None = None) -> dict[
 
 class Sink(Protocol):
     name: str
+    statuses: frozenset[Status]
+    """The statuses this sink reacts to."""
 
     async def send(self, task: Task, payload: dict[str, Any]) -> None: ...
 
@@ -83,6 +86,8 @@ class Sink(Protocol):
 class WebhookSink:
     """POSTs the event as JSON. Retries network errors, 429 and 5xx with backoff; any other
     answer is final. The URL is a secret (it can carry a token), so it is never logged."""
+
+    statuses = NOTIFY_ON
 
     name = "webhook"
 
@@ -148,6 +153,7 @@ class DesktopSink:
     app bundle). Without a desktop session it fails, which is logged and ignored."""
 
     name = "desktop"
+    statuses = NOTIFY_ON
 
     def __init__(
         self, timeout_s: float = DESKTOP_TIMEOUT_S, *, platform: str = sys.platform
@@ -208,23 +214,44 @@ class Notifier:
     def __init__(self, sinks: Sequence[Sink] = ()) -> None:
         self.sinks = tuple(sinks)
         self._pending: set[asyncio.Task[None]] = set()
+        self._last: dict[tuple[str, str], asyncio.Task[None]] = {}
+
+    def add(self, sink: Sink) -> None:
+        self.sinks = (*self.sinks, sink)
 
     def __bool__(self) -> bool:
         return bool(self.sinks)
 
     def observe(self, task: Task, previous: Status) -> None:
-        """Called by the task repository after each committed transition. Never raises."""
-        if task.status not in NOTIFY_ON or not self.sinks:
+        """Called by the task repository after each committed transition. Never raises.
+
+        One sink's notifications about one task go out in order (each waits for the one
+        before), so e.g. Jira never sees "In Review" before "In Progress". Different tasks and
+        different sinks never wait for each other."""
+        sinks = [sink for sink in self.sinks if task.status in sink.statuses]
+        if not sinks:
             return
         payload = event(task, previous)
-        for sink in self.sinks:
+        for sink in sinks:
+            key = (sink.name, task.id)
             job = asyncio.get_running_loop().create_task(
-                self._deliver(sink, task, payload), name=f"notify-{sink.name}-{task.id}"
+                self._deliver(sink, task, payload, after=self._last.get(key)),
+                name=f"notify-{sink.name}-{task.id}",
             )
+            self._last[key] = job
             self._pending.add(job)
-            job.add_done_callback(self._pending.discard)
+            job.add_done_callback(functools.partial(self._finished, key))
 
-    async def _deliver(self, sink: Sink, task: Task, payload: dict[str, Any]) -> None:
+    def _finished(self, key: tuple[str, str], job: asyncio.Task[None]) -> None:
+        self._pending.discard(job)
+        if self._last.get(key) is job:
+            del self._last[key]
+
+    async def _deliver(
+        self, sink: Sink, task: Task, payload: dict[str, Any], *, after: asyncio.Task[None] | None
+    ) -> None:
+        if after is not None:
+            await asyncio.wait([after])  # its outcome does not matter, only that it is over
         try:
             await sink.send(task, payload)
         except Exception:
