@@ -19,7 +19,7 @@
   - Verify: `uv run pytest tests/unit/test_config.py`
   - Deps: T1 · Files: `src/fab/config.py`, `.env.example`, `src/fab/cli/main.py`, `tests/unit/test_config.py`
 
-- [ ] **T3: Domain model, state machine, naming** (M)
+- [x] **T3: Domain model, state machine, naming** (M)
   - Acceptance: pydantic `Task/Run/Interaction/Event` and `Status`/`InteractionKind` enums match SPEC §3; a single `TRANSITIONS` table, with `assert_transition()` rejecting illegal moves; `branch_name()` and `short_name()` follow SPEC US-5 (Jira prefix, ≤10 words, ASCII snake_case, ≤100 chars).
   - Verify: `uv run pytest tests/unit/test_models.py tests/unit/test_naming.py tests/unit/test_transitions.py` (100 % branch coverage on transitions)
   - Deps: T1 · Files: `src/fab/domain/models.py`, `src/fab/domain/naming.py`, `src/fab/domain/transitions.py`, tests
