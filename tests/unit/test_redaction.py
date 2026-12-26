@@ -154,7 +154,10 @@ def test_install_is_idempotent(tmp_path: Path) -> None:
         mine = [h for h in logger.handlers if getattr(h, "_fab_installed", False)]
         assert len(mine) == 1 and isinstance(mine[0], RunLogHandler)
         assert logger.propagate is False
+        assert logging.getLogger("httpx").level == logging.WARNING  # it logs webhook URLs
     finally:
+        logging.getLogger("httpx").setLevel(logging.NOTSET)
+        logging.getLogger("httpcore").setLevel(logging.NOTSET)
         for h in list(logger.handlers):
             if h not in before:
                 logger.removeHandler(h)

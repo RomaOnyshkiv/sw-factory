@@ -126,6 +126,7 @@ async def serve(
                 ", ".join(runtime.worker.running),
             )
         await runtime.worker.stop(stop, worker, grace_s=SHUTDOWN_GRACE_S, force=force)
+        await runtime.notifier.aclose()
         _remove_signals(signals)
         saver.client.close()
         await client.close()

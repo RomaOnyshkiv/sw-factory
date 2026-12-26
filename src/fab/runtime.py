@@ -22,6 +22,7 @@ from fab.engine.worker import Worker
 from fab.engine.workspace import LocalWorkspaces
 from fab.goose.executor import GooseExecutor, LocalGooseExecutor
 from fab.integrations.sources import SourceLoader
+from fab.notify.notifier import Notifier, build_notifier
 from fab.services.tasks import TaskService
 from fab.stacks.base import doctor
 from fab.stacks.registry import Registry
@@ -34,6 +35,7 @@ class Runtime:
     engine: Engine
     worker: Worker
     service: TaskService
+    notifier: Notifier
 
 
 def build_executor(settings: Settings) -> GooseExecutor:
@@ -58,6 +60,7 @@ def build_runtime(
     checks: CheckRunner | None = None,
     toolchain_check: ToolchainCheck = doctor,
     worker_options: dict[str, Any] | None = None,
+    notifier: Notifier | None = None,
 ) -> Runtime:
     registry = registry or Registry.from_entry_points(enabled=settings.enabled_stacks)
     cancels = CancelBoard()
@@ -81,4 +84,7 @@ def build_runtime(
         max_concurrent=settings.max_concurrent_runs,
         **(worker_options or {}),
     )
-    return Runtime(repos, registry, engine, worker, TaskService(repos, engine, registry=registry))
+    notifier = notifier if notifier is not None else build_notifier(settings)
+    repos.tasks.observers.append(notifier.observe)
+    service = TaskService(repos, engine, registry=registry)
+    return Runtime(repos, registry, engine, worker, service, notifier)

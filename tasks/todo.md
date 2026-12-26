@@ -121,10 +121,10 @@
   - Verify: `uv run pytest tests/unit/test_tui.py` (Textual `Pilot`), plus a manual check
   - Deps: T16 · Files: `src/fab/tui/app.py`, `tui/widgets.py`, `tui/app.tcss`, tests
 
-- [ ] **T18: Notifications** (S)
+- [x] **T18: Notifications** (S)
   - Acceptance: on `awaiting_input`, `awaiting_approval`, `completed` and `failed`, a webhook POST is sent (JSON, 3 retries with backoff, never blocks the run), and in local mode a desktop notification when `FAB_DESKTOP_NOTIFY=true`.
   - Verify: `uv run pytest tests/integration/test_notify.py` (respx)
-  - Deps: T13 · Files: `src/fab/notify/notifier.py`, wiring in `services/tasks.py`, tests
+  - Deps: T13 · Files: `src/fab/notify/notifier.py`, wired as an observer on `TaskRepo.transition` (the engine changes status there, not in `services/tasks.py`), tests
 
 ### ✅ Checkpoint 4: SC-4, 7 and 11 pass through CLI, TUI and REST
 

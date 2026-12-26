@@ -152,6 +152,9 @@ class RunLogHandler(logging.Handler):
             self.handleError(record)
 
 
+QUIET_LOGGERS = ("httpx", "httpcore")
+
+
 def install(settings: Settings, *, console_level: int | None = logging.INFO) -> RunLogHandler:
     """Configure the ``fab`` logger for a serving process: run logs plus a redacted console."""
     redact = Redactor.from_settings(settings)
@@ -160,6 +163,8 @@ def install(settings: Settings, *, console_level: int | None = logging.INFO) -> 
         logger.removeHandler(old)
     logger.setLevel(logging.DEBUG)
     logger.propagate = False
+    for chatty in QUIET_LOGGERS:  # httpx logs every request URL at INFO; a webhook URL is secret
+        logging.getLogger(chatty).setLevel(logging.WARNING)
     handler = RunLogHandler(settings.workspace_root, redact)
     handler._fab_installed = True  # type: ignore[attr-defined]
     logger.addHandler(handler)

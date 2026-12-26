@@ -25,6 +25,7 @@ from fab.engine.graph import Engine
 from fab.engine.results import Done, NeedInput
 from fab.engine.worker import Worker
 from fab.integrations.sources import MAX_FILE_BYTES
+from fab.notify.notifier import Notifier
 from fab.runtime import Runtime
 from fab.services.tasks import TaskService
 from fab.stacks.registry import Registry
@@ -78,7 +79,9 @@ async def api(db: Db, checkpointer: MongoDBSaver, tmp_path: Path) -> AsyncIterat
     engine = Engine(repos, checkpointer, stages, max_fix_attempts=3, cancels=cancels)
     worker = Worker(repos, engine, cancels, worker_id="w", lease_s=5, heartbeat_s=0.05, poll_s=0.05)
     registry = Registry([DummyProfile("dummy")])
-    rt = Runtime(repos, registry, engine, worker, TaskService(repos, engine, registry=registry))
+    rt = Runtime(
+        repos, registry, engine, worker, TaskService(repos, engine, registry=registry), Notifier()
+    )
     settings = Settings(
         api_keys={"alice": SecretStr(KEY), "ci": SecretStr(OTHER_KEY)},
         workspace_root=tmp_path / "ws",

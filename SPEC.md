@@ -101,6 +101,11 @@ plus any extra commands the project declares itself (e.g. `package.json` scripts
 - POSTs a JSON event to `FAB_WEBHOOK_URL` if set;
 - sends a desktop notification in local mode if `FAB_DESKTOP_NOTIFY=true`.
 
+How it works (T18): `notify/notifier.py` observes every committed status change in the task repository and sends each notification from its own background task, so a slow or broken receiver never blocks or fails a run.
+- **Webhook:** a JSON body `{type: "task.status_changed", ts, task_id, task, status, previous_status, run_id, owner, destination, branch, pr_url, title, message}` with header `X-Fab-Event: task.status_changed`. Network errors, 429 and 5xx are retried 3 times (after 1, 2 and 4 s). Other answers are final. Redirects are not followed. The URL is never logged.
+- **Desktop:** `osascript` on macOS (Notification Center refuses a plain Python process), D-Bus via `desktop-notifier` on Linux. Without a desktop session the failure is logged and ignored.
+- On shutdown, notifications still in flight get 5 s, then they are dropped.
+
 **US-8 Deployment modes.** The same code runs in three modes:
 - `local`: fabric runs as a host process. It uses MongoDB at `FAB_MONGO_URI` (required; the user runs Mongo themselves) and the host's `goose` binary.
 - `docker`: docker compose with images **fabric**, **goose**, plus **mongo**. They share a workspace volume.
