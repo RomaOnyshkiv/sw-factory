@@ -104,6 +104,7 @@ plus any extra commands the project declares itself (e.g. `package.json` scripts
     - task completed: comment with the PR link (or the branch, for a local destination) and the checks that passed; for a PR, move the ticket to `JIRA_STATUS_IN_REVIEW`.
   - A status is matched by the transition's target or its name, case ignored; a ticket already in that status is left alone. Comments are masked for secrets.
   - A failed Jira write is logged as a warning and never fails or delays the run.
+  - One sink's notifications about one task are sent in order, so a ticket never moves to In Review before In Progress. The plan comment never shows fab's local workspace path.
 
 **US-6 Visibility.** In every channel (CLI, TUI, REST) the user can list tasks in the format
 `id | task | status | run id`, including completed ones, and see a task's details (timeline, questions, check results, logs).

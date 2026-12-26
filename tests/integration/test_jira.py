@@ -418,6 +418,7 @@ async def test_sc3_jira_ticket_to_pull_request(harness: Harness, remote: Path) -
     plan_note, delivery_note = comments_sent(comments)
     assert plan_note.startswith("fab: plan approved by dana; building now")
     assert "Plan summary:" in plan_note and "planned" in plan_note
+    assert "the run's workspace" in plan_note and "/workspaces/" not in plan_note
     assert delivery_note.startswith(f"fab: pull request opened: {PR}")
     assert f"Branch: {task.branch}. Checks passed: compile" in delivery_note
     assert [json.loads(c.request.content)["transition"]["id"] for c in moved.calls] == [

@@ -380,6 +380,10 @@ class JiraWriteBack:
                 task.current_run_id, InteractionKind.PLAN_APPROVAL
             )
         summary = (it.context or "").strip() if it else ""
+        if task.current_run_id is not None:  # fab's own paths are no business of the ticket
+            run = await self.repos.runs.get(task.current_run_id)
+            if run.workspace_path is not None:
+                summary = summary.replace(str(run.workspace_path), "the run's workspace")
         if len(summary) > SUMMARY_MAX_CHARS:
             summary = summary[: SUMMARY_MAX_CHARS - 1].rstrip() + "…"
         who = f" by {it.answered_by}" if it and it.answered_by else ""
