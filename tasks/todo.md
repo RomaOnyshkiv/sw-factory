@@ -29,7 +29,7 @@
   - Verify: `uv run pytest tests/integration/test_repos.py` (testcontainers Mongo)
   - Deps: T2, T3 · Files: `src/fab/db/mongo.py`, `src/fab/db/repos.py`, `tests/integration/conftest.py`, `tests/integration/test_repos.py`
 
-- [ ] **T1a: Jenkinsfile (multibranch, any branch)** (S)
+- [x] **T1a: Jenkinsfile (multibranch, any branch)** (S)
   - Acceptance: a declarative `Jenkinsfile` for a Multibranch Pipeline (discovers every branch and PR) on the Pi's arm64 agent.
     Stages: checkout → `uv sync` → ruff → mypy → bandit → unit tests → integration tests (only when Docker is available, otherwise marked UNSTABLE) → JUnit and coverage reports.
     Includes `disableConcurrentBuilds`, a timeout, and cleanup of old builds. No secrets are hard-coded: Jenkins credentials are referenced by ID.
