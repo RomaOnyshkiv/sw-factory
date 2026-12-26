@@ -25,3 +25,5 @@ junit*.xml
 
 # fab runtime
 .fab/
+reports/
+.ci-venv/
