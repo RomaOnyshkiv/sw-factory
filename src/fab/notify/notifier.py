@@ -76,6 +76,8 @@ def event(task: Task, previous: Status, *, now: datetime | None = None) -> dict[
 
 class Sink(Protocol):
     name: str
+    statuses: frozenset[Status]
+    """The statuses this sink reacts to."""
 
     async def send(self, task: Task, payload: dict[str, Any]) -> None: ...
 
@@ -83,6 +85,8 @@ class Sink(Protocol):
 class WebhookSink:
     """POSTs the event as JSON. Retries network errors, 429 and 5xx with backoff; any other
     answer is final. The URL is a secret (it can carry a token), so it is never logged."""
+
+    statuses = NOTIFY_ON
 
     name = "webhook"
 
@@ -148,6 +152,7 @@ class DesktopSink:
     app bundle). Without a desktop session it fails, which is logged and ignored."""
 
     name = "desktop"
+    statuses = NOTIFY_ON
 
     def __init__(
         self, timeout_s: float = DESKTOP_TIMEOUT_S, *, platform: str = sys.platform
@@ -209,15 +214,19 @@ class Notifier:
         self.sinks = tuple(sinks)
         self._pending: set[asyncio.Task[None]] = set()
 
+    def add(self, sink: Sink) -> None:
+        self.sinks = (*self.sinks, sink)
+
     def __bool__(self) -> bool:
         return bool(self.sinks)
 
     def observe(self, task: Task, previous: Status) -> None:
         """Called by the task repository after each committed transition. Never raises."""
-        if task.status not in NOTIFY_ON or not self.sinks:
+        sinks = [sink for sink in self.sinks if task.status in sink.statuses]
+        if not sinks:
             return
         payload = event(task, previous)
-        for sink in self.sinks:
+        for sink in sinks:
             job = asyncio.get_running_loop().create_task(
                 self._deliver(sink, task, payload), name=f"notify-{sink.name}-{task.id}"
             )

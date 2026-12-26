@@ -28,6 +28,7 @@ from fab.engine.results import Done, NeedInput, VerifyReport
 from fab.engine.worker import Worker
 from fab.notify.notifier import (
     EVENT_TYPE,
+    NOTIFY_ON,
     DesktopSink,
     Notifier,
     WebhookSink,
@@ -62,6 +63,7 @@ class Recorder:
     """A sink that keeps what it was sent; ``gate`` holds it to prove nothing waits on it."""
 
     name = "recorder"
+    statuses = NOTIFY_ON
 
     def __init__(self, gate: asyncio.Event | None = None) -> None:
         self.sent: list[dict[str, Any]] = []
@@ -347,6 +349,7 @@ async def test_a_broken_observer_or_sink_does_not_fail_the_transition(
 
     class Broken:
         name = "broken"
+        statuses = NOTIFY_ON
 
         async def send(self, task: Task, payload: dict[str, Any]) -> None:
             raise RuntimeError("sink down")

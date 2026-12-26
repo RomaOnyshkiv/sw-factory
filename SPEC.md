@@ -97,6 +97,13 @@ plus any extra commands the project declares itself (e.g. `package.json` scripts
   - The commit uses the repository's own author identity (fallback `fab <fab@localhost>`) and the user's hooks.
 - **Jira source:** comment on the ticket with the plan summary at approval and the PR link at
   delivery, and move the ticket's status (configurable status names, e.g. `In Progress` at BUILD start and `In Review` at PR).
+  How it works (T20):
+  - **Fetch:** Jira Cloud REST API v3 with `JIRA_EMAIL` + `JIRA_API_TOKEN` (basic auth). The requirements are `# KEY: summary`, then `## Description`, `## Acceptance criteria` (the first field whose name contains "acceptance criteria") and `## Comments` (the latest 20), converted from Atlassian Document Format to markdown. A missing ticket or bad credentials fail the run at PLAN with Jira's message; the token is never shown.
+  - **Write-back** is a notification sink (like the webhook, it runs in the background):
+    - plan approved, BUILD starts: comment "plan approved by <who>; building now" with the plan summary, then move the ticket to `JIRA_STATUS_IN_PROGRESS`;
+    - task completed: comment with the PR link (or the branch, for a local destination) and the checks that passed; for a PR, move the ticket to `JIRA_STATUS_IN_REVIEW`.
+  - A status is matched by the transition's target or its name, case ignored; a ticket already in that status is left alone. Comments are masked for secrets.
+  - A failed Jira write is logged as a warning and never fails or delays the run.
 
 **US-6 Visibility.** In every channel (CLI, TUI, REST) the user can list tasks in the format
 `id | task | status | run id`, including completed ones, and see a task's details (timeline, questions, check results, logs).

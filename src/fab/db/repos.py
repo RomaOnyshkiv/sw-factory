@@ -30,6 +30,7 @@ from fab.domain.models import (
     Event,
     FixProposalRecord,
     Interaction,
+    InteractionKind,
     Run,
     Stage,
     StageOutcome,
@@ -447,6 +448,14 @@ class InteractionRepo(_Repo):
 
     async def open_for_task(self, task_id: str) -> Interaction | None:
         doc = await self.col.find_one({"open_task_id": task_id})
+        return None if doc is None else _from_doc(Interaction, doc)
+
+    async def last_answered(self, run_id: str, kind: InteractionKind) -> Interaction | None:
+        """The run's most recently answered interaction of ``kind``."""
+        doc = await self.col.find_one(
+            {"run_id": run_id, "kind": kind.value, "answered_at": {"$ne": None}},
+            sort=[("answered_at", DESCENDING)],
+        )
         return None if doc is None else _from_doc(Interaction, doc)
 
     async def answer(

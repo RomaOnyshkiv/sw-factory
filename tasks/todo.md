@@ -141,7 +141,8 @@
 - [ ] **T20: Jira source + write-back** (M)
   - Acceptance: fetches the ticket by key or URL (summary, description in ADF→markdown, acceptance criteria, comments); comments with the plan summary at approval and the PR link at delivery; moves the ticket to `JIRA_STATUS_IN_PROGRESS` at BUILD start and `JIRA_STATUS_IN_REVIEW` at PR. A failed Jira write is logged but doesn't fail the run.
   - Verify: `uv run pytest tests/integration/test_jira.py` (respx), plus a manual run on a sandbox project
-  - Deps: T8, T13 · Files: `src/fab/integrations/jira.py`, `integrations/sources.py`, node hooks, tests
+  - Deps: T8, T13 · Files: `src/fab/integrations/jira.py`, `integrations/sources.py`, write-back as a notification sink on status changes (not node hooks), tests
+  - Status: code and automated tests done (2026-12-26); the manual sandbox-project run is still to do.
 
 ### ✅ Checkpoint 5: SC-2 and SC-3 against mocks, plus manual sandbox runs on GitHub and Jira
 
