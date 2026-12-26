@@ -74,7 +74,7 @@
   - Verify: `uv run pytest tests/integration/test_plan_node.py` (fake goose scenarios: clarify, approve, reject→revise)
   - Deps: T6, T7, T8 · Files: `src/fab/engine/nodes/plan.py`, `src/fab/engine/prompts/plan.md.j2`, `src/fab/engine/nodes/intake.py`, tests
 
-- [ ] **T10: BUILD node + unit-test gate** (M)
+- [x] **T10: BUILD node + unit-test gate** (M)
   - Acceptance: goose implements `todo.md` in the workspace and can ask questions mid-build; afterwards the fabric runs the profile's `build` and `unit` checks; a failure re-prompts goose with the report and counts toward `fix_attempts`; it moves on to VERIFY only when they pass.
   - Verify: `uv run pytest tests/integration/test_build_node.py`
   - Deps: T9 · Files: `src/fab/engine/nodes/build.py`, `src/fab/engine/prompts/build.md.j2`, tests

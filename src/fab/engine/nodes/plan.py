@@ -9,27 +9,23 @@ it gets one corrective turn; after that the run fails.
 from __future__ import annotations
 
 import asyncio
-import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from fab.db.repos import Repos
 from fab.domain.models import Stage
 from fab.engine.nodes.intake import Intake, IntakeResult
+from fab.engine.nodes.turns import goose_turn, session_name
 from fab.engine.prompting import render
 from fab.engine.results import Done, NeedInput, StageContext, StageFailed
-from fab.goose.executor import GooseExecutor, GooseRequest, GooseStatus
-from fab.goose.protocol import Questions, Signal, StageDone
+from fab.goose.executor import GooseExecutor
+from fab.goose.protocol import Questions, StageDone
 from fab.stacks.registry import Registry, StackError
 
-log = logging.getLogger("fab.goose")
+__all__ = ["PLAN_FILES", "PlanPrompt", "PlanStage", "session_name"]
 
 PLAN_FILES = ("SPEC.md", "tasks/plan.md", "tasks/todo.md")
 TODO_PREVIEW_CHARS = 4000
-
-
-def session_name(run_id: str, stage: Stage) -> str:
-    return f"fab-{run_id}-{stage.value}"
 
 
 @dataclass(frozen=True)
@@ -74,8 +70,7 @@ class PlanStage:
         task = await self.repos.tasks.get(ctx.task_id)
         run = await self.repos.runs.get(ctx.run_id)
         intake = await self.intake.prepare(task, run)
-        session = session_name(run.id, Stage.PLAN)
-        resume = session in run.goose_sessions
+        resume = session_name(run.id, Stage.PLAN) in run.goose_sessions
 
         mode = "answer" if ctx.answer else "revise" if ctx.feedback else "initial"
         prompt = PlanPrompt(
@@ -87,7 +82,7 @@ class PlanStage:
             answer=ctx.answer,
             feedback=ctx.feedback,
         )
-        signal = await self._turn(run.id, intake.workspace, session, prompt)
+        signal = await self._turn(run.id, intake.workspace, prompt)
         if isinstance(signal, Questions):
             return NeedInput(signal.questions)
 
@@ -100,7 +95,7 @@ class PlanStage:
                 enabled=self.registry.ids,
                 problems=problems,
             )
-            signal = await self._turn(run.id, intake.workspace, session, correction)
+            signal = await self._turn(run.id, intake.workspace, correction)
             if isinstance(signal, Questions):
                 return NeedInput(signal.questions)
             problems = await self._problems(intake, signal)
@@ -116,23 +111,17 @@ class PlanStage:
     # --- helpers ------------------------------------------------------------------------------
 
     async def _turn(
-        self, run_id: str, workspace: Path, session: str, prompt: PlanPrompt
+        self, run_id: str, workspace: Path, prompt: PlanPrompt
     ) -> Questions | StageDone:
-        request = GooseRequest(
+        return await goose_turn(
+            self.repos,
+            self.executor,
+            run_id=run_id,
             stage=Stage.PLAN,
-            prompt=prompt.render(),
             workspace=workspace,
-            session=session,
+            prompt=prompt.render(),
             resume=prompt.resume,
         )
-        result = await self.executor.run(request, on_output=lambda line: log.debug("%s", line))
-        await self.repos.runs.add_goose_session(run_id, session)
-        if result.status is not GooseStatus.OK or result.signal is None:
-            raise StageFailed(f"goose {result.status.value}: {result.error or 'no result'}")
-        signal: Signal = result.signal
-        if isinstance(signal, Questions | StageDone):
-            return signal
-        raise StageFailed(f"goose sent {type(signal).__name__} during planning")  # pragma: no cover
 
     def _stack_context(self, stack: str | None) -> str | None:
         if stack is None:

@@ -140,16 +140,7 @@ class LocalCheckRunner:
         on_output: OutputSink | None = None,
         cancel: asyncio.Event | None = None,
     ) -> list[Check]:
-        """Run checks in order. A failed build stops the run: nothing after it can pass."""
-        results: list[Check] = []
-        for spec in specs:
-            if cancel is not None and cancel.is_set():
-                break
-            check = await self.run(spec, workspace, on_output=on_output, cancel=cancel)
-            results.append(check)
-            if not check.passed and spec.kind is CheckKind.BUILD:
-                break
-        return results
+        return await run_all(self, specs, workspace, on_output=on_output, cancel=cancel)
 
     async def _terminate(self, proc: asyncio.subprocess.Process) -> None:
         kill_group(proc.pid, signal.SIGTERM)
@@ -158,6 +149,26 @@ class LocalCheckRunner:
         kill_group(proc.pid, signal.SIGKILL)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(proc.wait(), timeout=self.kill_grace_s)
+
+
+async def run_all(
+    runner: CheckRunner,
+    specs: Iterable[CheckSpec],
+    workspace: Path,
+    *,
+    on_output: OutputSink | None = None,
+    cancel: asyncio.Event | None = None,
+) -> list[Check]:
+    """Run checks in order. A failed build stops the run: nothing after it can pass."""
+    results: list[Check] = []
+    for spec in specs:
+        if cancel is not None and cancel.is_set():
+            break
+        check = await runner.run(spec, workspace, on_output=on_output, cancel=cancel)
+        results.append(check)
+        if not check.passed and spec.kind is CheckKind.BUILD:
+            break
+    return results
 
 
 def summarize(checks: Iterable[Check]) -> str:
