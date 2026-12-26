@@ -64,7 +64,7 @@
   - Verify: `uv run pytest tests/unit/test_stacks_registry.py tests/stacks/test_python.py` (sample `passing`/`failing` projects)
   - Deps: T3 · Files: `src/fab/stacks/base.py`, `registry.py`, `python.py`, `src/fab/engine/checks.py`, `tests/fixtures/sample_projects/python/*`
 
-- [ ] **T8: Requirement sources (prompt, file)** (S)
+- [x] **T8: Requirement sources (prompt, file)** (S)
   - Acceptance: loaders for prompt and `.md/.txt/.pdf/.docx` return normalised markdown plus a `content_hash`; an unsupported file type gives a clear error; the Jira loader is a stub interface until T20.
   - Verify: `uv run pytest tests/unit/test_sources.py`
   - Deps: T1 · Files: `src/fab/integrations/sources.py`, `tests/fixtures/requirements/*`, tests
