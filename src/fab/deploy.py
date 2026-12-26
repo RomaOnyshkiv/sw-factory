@@ -137,6 +137,28 @@ def env_values(env_files: Iterable[Path], environ: Mapping[str, str]) -> dict[st
     return {k: v for k, v in merged.items() if v.strip()}
 
 
+def split_image(ref: str) -> dict[str, str]:
+    """``ghcr.io/o/fab-goose:v1`` -> kustomize's ``newName``/``newTag`` (or ``digest``)."""
+    if "@" in ref:
+        name, _, digest = ref.partition("@")
+        return {"newName": name, "digest": digest}
+    name, sep, tag = ref.rpartition(":")
+    if sep and "/" not in tag:
+        return {"newName": name, "newTag": tag}
+    return {"newName": ref}
+
+
+def registry_images(values: Mapping[str, str]) -> dict[str, str] | None:
+    """``FAB_FABRIC_IMAGE`` + ``FAB_GOOSE_IMAGE`` (e.g. the GHCR images CI publishes): pull them
+    instead of building. Both or neither."""
+    chosen = {name: values.get(f"FAB_{name.upper()}_IMAGE", "") for name in IMAGES}
+    if not any(chosen.values()):
+        return None
+    if not all(chosen.values()):
+        raise DeployError("set both FAB_FABRIC_IMAGE and FAB_GOOSE_IMAGE, or neither (build here)")
+    return chosen
+
+
 def _ready(url: str) -> bool:
     try:
         return httpx.get(url, timeout=5).is_success
@@ -195,11 +217,14 @@ def _docker(
 
     container_settings(settings, Mode.DOCKER)
     Path(env["FAB_PROJECTS_DIR"]).mkdir(parents=True, exist_ok=True)
-    echo(f"fab: building and starting fabric, goose and mongo ({compose})...")
+    pulled = registry_images(env_values(files, env))
+    how = ["--no-build", "--pull", "missing"] if pulled else ["--build"]
+    verb = "pulling" if pulled else "building"
+    echo(f"fab: {verb} and starting fabric, goose and mongo ({compose})...")
     up = compose_command(
         stack,
         files,
-        "up", "-d", "--build", "--wait", "--wait-timeout", str(WAIT_TIMEOUT_S),
+        "up", "-d", *how, "--wait", "--wait-timeout", str(WAIT_TIMEOUT_S),
         docker=docker,
     )  # fmt: skip
     done = run(up, env=env, check=False)
@@ -297,8 +322,10 @@ def overlay(
     image_ids: Mapping[str, str],
     config_hashes: Mapping[str, str],
     mongo_image: str | None = None,
+    images: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
-    """The kustomization that turns the base into your cluster."""
+    """The kustomization that turns the base into your cluster. ``images``: registry refs that
+    replace ``fab-fabric:local`` / ``fab-goose:local``."""
 
     def stamp(name: str) -> dict[str, str]:
         return {"fab.dev/image-id": image_ids[name], "fab.dev/config-hash": config_hashes[name]}
@@ -315,12 +342,14 @@ def overlay(
         "resources": [os.path.relpath(base, where)],
         "patches": [{"patch": json.dumps(p)} for p in patches],
     }
+    replaced = [
+        {"name": IMAGES[name].partition(":")[0], **split_image(ref)}
+        for name, ref in (images or {}).items()
+    ]
     if mongo_image:
-        name, sep, tag = mongo_image.rpartition(":")
-        image = {"name": "mongo", "newName": name, "newTag": tag} if sep else {
-            "name": "mongo", "newName": mongo_image,
-        }  # fmt: skip
-        kustomization["images"] = [image]
+        replaced.append({"name": "mongo", **split_image(mongo_image)})
+    if replaced:
+        kustomization["images"] = replaced
     return kustomization
 
 
@@ -351,6 +380,7 @@ class K8s:
         self.state_dir = state_dir or Path.home() / ".fab" / "k8s" / self.cluster
         self.tools: dict[str, str] = {}
         self.probe = probe or _ready
+        self.images: dict[str, str] = dict(IMAGES)
         self.sleep = sleep
 
     def _call(self, cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[Any]:
@@ -380,16 +410,23 @@ class K8s:
         env = compose_env(self.settings, self.environ)
         projects = Path(env["FAB_PROJECTS_DIR"])
         projects.mkdir(parents=True, exist_ok=True)
-        self.build(env)
+        values = env_values(self.env_files, self.environ)
+        self.images = registry_images(values) or dict(IMAGES)
+        if registry_images(values):
+            self.pull()
+        else:
+            self.build(env)
         self.ensure_cluster(state, env)
         image_ids = self.import_images()
-        values = env_values(self.env_files, self.environ)
         manifest = secrets_manifest(values, self.goose_env)
         self.kubectl("apply", "-f", "-", input=json.dumps(manifest), text=True,
                      capture_output=True)  # fmt: skip
         _, fabric, goose = manifest["items"]
         hashes = {"fabric": config_hash(fabric), "goose": config_hash(goose)}
-        self.write_overlay(projects, env, image_ids, hashes, values.get("FAB_MONGO_IMAGE"))
+        self.write_overlay(
+            projects, env, image_ids, hashes, values.get("FAB_MONGO_IMAGE"),
+            images=registry_images(values),
+        )  # fmt: skip
         self.echo("fab: applying the manifests and waiting for the pods...")
         self.kubectl("apply", "-k", str(self.state_dir), capture_output=True, text=True)
         for workload in ("statefulset/mongo", "deployment/goose", "deployment/fabric"):
@@ -431,6 +468,12 @@ class K8s:
         )  # fmt: skip
         self._call(cmd, env=build_env)
 
+    def pull(self) -> None:
+        """Pull with your docker login (no pull secret in the cluster), then import as usual."""
+        self.echo("fab: pulling " + ", ".join(self.images.values()) + "...")
+        for ref in self.images.values():
+            self._call([self.tools["docker"], "pull", ref], capture_output=True, text=True)
+
     def ensure_cluster(self, state: str | None, env: dict[str, str]) -> None:
         k3d = self.tools["k3d"]
         if state == "running":
@@ -453,10 +496,12 @@ class K8s:
 
     def import_images(self) -> dict[str, str]:
         self.echo("fab: importing the images into the cluster...")
-        self._call([self.tools["k3d"], "image", "import", "-c", self.cluster, *IMAGES.values()],
-                   capture_output=True, text=True)  # fmt: skip
+        self._call(
+            [self.tools["k3d"], "image", "import", "-c", self.cluster, *self.images.values()],
+            capture_output=True, text=True,
+        )  # fmt: skip
         ids = {}
-        for name, image in IMAGES.items():
+        for name, image in self.images.items():
             done = self._call(
                 [self.tools["docker"], "image", "inspect", "--format", "{{.Id}}", image],
                 capture_output=True, text=True,
@@ -471,6 +516,8 @@ class K8s:
         image_ids: Mapping[str, str],
         config_hashes: Mapping[str, str],
         mongo_image: str | None,
+        *,
+        images: Mapping[str, str] | None = None,
     ) -> Path:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         kustomization = overlay(
@@ -482,6 +529,7 @@ class K8s:
             image_ids=image_ids,
             config_hashes=config_hashes,
             mongo_image=mongo_image,
+            images=images,
         )
         path = self.state_dir / "kustomization.yaml"
         path.write_text(

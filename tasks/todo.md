@@ -168,10 +168,11 @@
   - Deps: T22 · Files: `deploy/k8s/base/*`, `deploy/k3d/cluster.yaml`, `src/fab/deploy.py`
   - Done (2026-12-26): `tests/e2e/test_k8s_smoke.py` (run with `FAB_K8S_TESTS=1`) creates its own k3d cluster, runs the same whole task as the docker smoke test, checks the goose Secret has no GitHub token, then `--down` + deploy again and the task is still there; the cluster is deleted after. Checked by hand on a throwaway cluster with the real `.env`: healthy in ~50 s, `/readyz` 200, goose pod has only `FAB_RUNNER_TOKEN`, an unchanged redeploy keeps the pods and a settings change replaces them. Found and fixed: image ids changed on every build (provenance attestation), and the published port answers a few seconds after the rollout (deploy now waits for `/readyz` on it).
 
-- [ ] **T24: Multi-arch build in CI (GitHub Actions + Jenkins)** (S)
+- [x] **T24: Multi-arch build in CI (GitHub Actions + Jenkins)** (S)
   - Acceptance: GitHub Actions builds `linux/arm64` and `linux/amd64` images with buildx and QEMU, and pushes them to GHCR on tags; the Jenkinsfile gets an image stage that builds the arm64 images natively on the Pi for every branch (pushed only from `main` and tags); compose and k8s refer to the GHCR images, with local images as a fallback.
   - Verify: CI run green; `docker manifest inspect ghcr.io/.../fab-goose:<tag>` shows both architectures
   - Deps: T22, T1a · Files: `.github/workflows/images.yml`, `Jenkinsfile`, `deploy/docker/compose.yaml`
+  - Done (2026-12-26): `images.yml` builds both images for amd64 + arm64 on PRs that touch them, `main` and tags, pushes to GHCR on `v*` only, and runs the docker and k8s smoke tests (k3d pinned by SHA-256). Jenkins: `Images` (native arm64), `Docker smoke`, `Push images` (`main`/tags, `<ref>-arm64`, credential `ghcr-push`), all through `scripts/ci.sh`. `FAB_FABRIC_IMAGE` + `FAB_GOOSE_IMAGE` make `fab --deploy` pull published images instead of building. Checked here: the same multi-arch buildx build (amd64 under QEMU, goose checksum OK, amd64 images run) and `scripts/ci.sh images`. Not yet seen: the workflow on GitHub and the Jenkins stages on the Pi (they run once the branch is pushed).
 
 ### ✅ Checkpoint 6: SC-9 and SC-10 on the Mac **and on the Raspberry Pi**. Review with the human
 

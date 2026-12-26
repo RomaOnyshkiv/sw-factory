@@ -1,4 +1,4 @@
-"""T22: `fab --deploy docker [--down]` builds the compose commands and checks settings first."""
+"""T22–T24: `fab --deploy docker|k8s [--down]`: the commands it runs and the settings it checks."""
 
 from __future__ import annotations
 
@@ -28,7 +28,9 @@ from fab.deploy import (
     find_checkout,
     find_compose,
     overlay,
+    registry_images,
     secrets_manifest,
+    split_image,
 )
 
 KEYS = {"ci": SecretStr("a-real-key-123")}
@@ -347,3 +349,69 @@ def test_k8s_gives_up_when_the_port_never_answers(
     )  # fmt: skip
     with pytest.raises(DeployError, match="does not answer"):
         k8s.go(down=False)
+
+
+# --- published images (T24) --------------------------------------------------------------------
+
+GHCR = {
+    "FAB_FABRIC_IMAGE": "ghcr.io/romaonyshkiv/fab-fabric:v0.2.0",
+    "FAB_GOOSE_IMAGE": "ghcr.io/romaonyshkiv/fab-goose:v0.2.0",
+}
+
+
+@pytest.mark.parametrize(
+    ("ref", "parts"),
+    [
+        ("mongo:4.4.18", {"newName": "mongo", "newTag": "4.4.18"}),
+        ("ghcr.io/o/fab-goose:v1", {"newName": "ghcr.io/o/fab-goose", "newTag": "v1"}),
+        ("registry:5000/fab-goose", {"newName": "registry:5000/fab-goose"}),
+        ("ghcr.io/o/x@sha256:ab", {"newName": "ghcr.io/o/x", "digest": "sha256:ab"}),
+    ],
+)
+def test_split_image(ref: str, parts: dict[str, str]) -> None:
+    assert split_image(ref) == parts
+
+
+def test_published_images_both_or_neither() -> None:
+    assert registry_images({}) is None
+    assert registry_images(GHCR) == {
+        "fabric": GHCR["FAB_FABRIC_IMAGE"], "goose": GHCR["FAB_GOOSE_IMAGE"],
+    }  # fmt: skip
+    with pytest.raises(DeployError, match="both FAB_FABRIC_IMAGE and FAB_GOOSE_IMAGE"):
+        registry_images({"FAB_GOOSE_IMAGE": GHCR["FAB_GOOSE_IMAGE"]})
+
+
+def test_docker_pulls_published_images_instead_of_building(
+    ready: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for key, value in GHCR.items():
+        monkeypatch.setenv(key, value)
+    run = Recorder()
+    deploy(ready, "docker", env_files=(), run=run, echo=lambda _: None,
+           compose=tmp_path / "c.yaml")  # fmt: skip
+    [(cmd, _)] = run.calls
+    assert "--build" not in cmd and cmd[cmd.index("up") :][:5] == [
+        "up", "-d", "--no-build", "--pull", "missing",
+    ]  # fmt: skip
+
+
+def test_k8s_pulls_and_imports_published_images(ready: Settings, tmp_path: Path) -> None:
+    fake = ClusterFake([{"name": "fab", "serversRunning": 1}])
+    k8s = K8s(
+        ready, [], fake, lambda _: None, checkout=find_checkout(), environ=dict(GHCR),
+        state_dir=tmp_path / "s", probe=lambda url: True,
+    )  # fmt: skip
+    assert k8s.go(down=False) == 0
+    commands = [cmd for cmd, _ in fake.calls]
+    assert [c[1:] for c in commands if c[1] == "pull"] == [
+        ["pull", GHCR["FAB_FABRIC_IMAGE"]], ["pull", GHCR["FAB_GOOSE_IMAGE"]],
+    ]  # fmt: skip
+    assert not any(c[1] == "compose" for c in commands)  # nothing built
+    imported = next(c for c in commands if c[1:3] == ["image", "import"])
+    assert imported[-2:] == list(GHCR.values())
+    written = json.loads((tmp_path / "s" / "kustomization.yaml").read_text().split("\n", 1)[1])
+    assert {
+        "name": "fab-goose",
+        "newName": "ghcr.io/romaonyshkiv/fab-goose",
+        "newTag": "v0.2.0",
+    } in (written["images"])
