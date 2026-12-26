@@ -95,6 +95,7 @@
   - Deps: T12 · Files: `src/fab/engine/worker.py`, `src/fab/services/tasks.py`, tests
 
 ### ✅ Checkpoint 3: engine e2e green with fake goose, plus one **real goose** smoke run on a tiny Python prompt. Review with the human
+  - Done 2026-12-26: fake-goose e2e green (SC-1, 5, 6, 8); real goose smoke run completed in 3.2 min, delivered `feature/create_a_small_python_library_named_slugger_with_a_function`, all checks green.
 
 ---
 
