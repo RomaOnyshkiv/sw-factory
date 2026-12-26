@@ -51,9 +51,12 @@ def _source(source: dict[str, Any]) -> str:
     return f"{source['type']}: {ref}"
 
 
-def detail(data: dict[str, Any]) -> str:
+def detail(data: dict[str, Any], *, waiting_first: bool = False) -> str:
+    """``fab --show`` text; ``waiting_first`` puts an open question/decision on top (TUI)."""
     task, run, it = data["task"], data.get("run"), data.get("interaction")
     out = [f"{task['id']}  {task['short_name']}", ""]
+    if it and waiting_first:
+        out += [*_interaction(task["id"], it, keys=True), ""]
     fields = [
         ("status", task["status"]),
         ("source", _source(task["source"])),
@@ -104,18 +107,22 @@ def detail(data: dict[str, Any]) -> str:
                 f"  {a['name']}  {a['size']} bytes  "
                 f"(GET /api/v1/tasks/{task['id']}/artifacts/{a['name']})"
             )
-    if it:
+    if it and not waiting_first:
         out += ["", *_interaction(task["id"], it)]
     return "\n".join(out)
 
 
-def _interaction(task_id: str, it: dict[str, Any]) -> list[str]:
+def _interaction(task_id: str, it: dict[str, Any], *, keys: bool = False) -> list[str]:
     kind = it["kind"]
     lines: list[str] = []
     if kind == "clarification":
         lines.append(f"waiting for your answer ({it['stage']} asks):")
         lines += [f"  {i}. {q}" for i, q in enumerate(it.get("questions") or [], 1)]
-        lines.append(f'answer with: fab --answer {task_id} "..."  (or --answer-file a.md)')
+        lines.append(
+            "press a to answer"
+            if keys
+            else f'answer with: fab --answer {task_id} "..."  (or --answer-file a.md)'
+        )
         return lines
     lines.append(f"waiting for your decision: {kind.replace('_', ' ')}")
     context = (it.get("context") or "").splitlines()
@@ -123,7 +130,11 @@ def _interaction(task_id: str, it: dict[str, Any]) -> list[str]:
     lines += [f"  {line}" if line else "" for line in shown]
     if len(context) > len(shown):
         lines.append(f"  … {len(context) - len(shown)} more lines")
-    lines.append(f'decide with: fab --approve {task_id}  |  fab --reject {task_id} --comment "..."')
+    lines.append(
+        "press y to approve, n to reject"
+        if keys
+        else f'decide with: fab --approve {task_id}  |  fab --reject {task_id} --comment "..."'
+    )
     return lines
 
 

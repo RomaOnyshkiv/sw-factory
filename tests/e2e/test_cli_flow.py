@@ -286,3 +286,65 @@ def test_sigterm_twice_stops_a_real_serve_process_and_kills_goose(
         assert task is not None and task["status"] == "failed"
     finally:
         mongo.close()
+
+
+async def test_tui_against_a_real_server(server: Server) -> None:
+    """The TUI on a real `fab --serve` over HTTP + SSE: answer and approve from dialogs, then
+    quit promptly although a log stream is open."""
+    from textual.widgets import RichLog, TextArea
+
+    from fab.tui.app import FabApp
+    from fab.tui.widgets import AnswerDialog, ConfirmDialog
+
+    server.goose.set_turns(
+        ask("Should add() accept floats?"),
+        plan_turn() | {"stdout": ["goose is planning"]},
+        build_turn(integ=False),
+        propose(),
+        apply(),
+    )
+    with server.client() as c:
+        task_id = c.submit(
+            source_type="prompt", value="Add an add() function", destination_type="local",
+            destination=str(server.dest),
+        )["task"]["id"]  # fmt: skip
+    await asyncio.to_thread(server.wait_for, task_id, "awaiting_input")
+
+    client = server.client()
+    app = FabApp(client, refresh_s=0.2)
+    async with app.run_test(size=(160, 50)) as pilot:
+        # (no settle(): against a live server the log-follow worker never finishes)
+        deadline = time.monotonic() + 20
+        while not (app.detail and app.detail.get("interaction")):
+            assert time.monotonic() < deadline
+            await pilot.pause(0.05)
+        assert app.selected == task_id
+        assert app.detail["interaction"]["kind"] == "clarification"
+        await pilot.press("a")
+        await pilot.pause()
+        assert isinstance(app.screen, AnswerDialog)
+        app.screen.query_one(TextArea).insert("Integers only")
+        await pilot.press("ctrl+s")
+        await asyncio.to_thread(server.wait_for, task_id, "awaiting_approval")
+
+        deadline = time.monotonic() + 20
+        while not (
+            app.detail and (app.detail.get("interaction") or {}).get("kind") == "plan_approval"
+        ):
+            assert time.monotonic() < deadline
+            await pilot.pause(0.1)
+        await pilot.press("y")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmDialog)
+        await pilot.press("y")
+        await asyncio.to_thread(server.wait_for, task_id, "completed")
+
+        log = app.query_one("#log", RichLog)
+        deadline = time.monotonic() + 20
+        while not any("goose is planning" in s.text for s in log.lines):
+            assert time.monotonic() < deadline
+            await pilot.pause(0.1)
+        started = time.monotonic()
+        await pilot.press("q")
+    assert time.monotonic() - started < 5
+    client.close()

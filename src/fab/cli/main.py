@@ -35,7 +35,7 @@ EXIT_INTERRUPTED = 130
 
 ACTIONS = (
     "serve", "prompt", "file", "jira", "stacks", "doctor", "list_", "show", "logs",
-    "answer", "approve", "reject", "cancel", "retry", "show_config",
+    "answer", "approve", "reject", "cancel", "retry", "tui", "show_config",
 )  # fmt: skip
 SUBMIT = ("prompt", "file", "jira")
 MODIFIERS: dict[str, tuple[str, ...]] = {
@@ -99,6 +99,7 @@ def _flag(name: str) -> str:
 @click.option("--comment", metavar="TEXT", help="With --reject: what to change.")
 @click.option("--cancel", metavar="TASK_ID", help="Cancel a task.")
 @click.option("--retry", metavar="TASK_ID", help="Run a failed or cancelled task again.")
+@click.option("--tui", is_flag=True, help="Open the terminal UI.")
 @click.option(
     "--config", "show_config", is_flag=True, help="Print effective config (secrets masked)."
 )
@@ -271,7 +272,8 @@ def _logs(client: FabClient, opts: dict[str, Any]) -> int:
         if event.end_status is not None:
             click.echo(f"fab: task {task_id} is {event.end_status}", err=True)
             return EXIT_OK if event.end_status == "completed" else EXIT_REFUSED
-        click.echo(event.line)
+        if event.line is not None:
+            click.echo(event.line)
     raise Unreachable("the log stream ended before the run did")
 
 
@@ -310,6 +312,14 @@ def _retry(client: FabClient, opts: dict[str, Any]) -> int:
     return EXIT_OK
 
 
+@_with_client
+def _tui(client: FabClient, opts: dict[str, Any]) -> int:
+    from fab.tui.app import FabApp
+
+    FabApp(client).run()
+    return EXIT_OK
+
+
 HANDLERS: dict[str, Handler] = {
     "serve": _serve,
     "prompt": _submit,
@@ -325,4 +335,5 @@ HANDLERS: dict[str, Handler] = {
     "reject": _reject,
     "cancel": _cancel,
     "retry": _retry,
+    "tui": _tui,
 }

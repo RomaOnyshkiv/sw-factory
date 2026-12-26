@@ -47,6 +47,8 @@ def os_user() -> str:
 
 @dataclass(frozen=True)
 class LogEvent:
+    """One log line, the run's final status, or (both None) a keep-alive."""
+
     line: str | None = None
     end_status: str | None = None
 
@@ -183,6 +185,7 @@ class FabClient:
                 event = "message"
                 for raw in response.iter_lines():
                     if raw.startswith(":"):
+                        yield LogEvent()  # keep-alive: lets a reader check for cancellation
                         continue
                     if raw == "":
                         event = "message"

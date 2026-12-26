@@ -333,6 +333,11 @@ Exactly one action flag is allowed per call. Combining actions is a usage error 
 - **Auto-start:** in local mode, with no `FAB_API_URL` set, a command that needs the server and finds `/healthz` silent starts `python -m fab --serve` in the background (its own session, log `~/.fab/serve.log`). It waits up to 30 s for `/healthz`. If the server exits early, the error shows the tail of that log.
 - **`--stacks` / `--doctor`** need no server in local mode: they look at this machine. In docker/k8s modes they ask `GET /stacks`, because the checks run on the server. `--doctor` exits 1 if any stack is missing tools.
 - **`--serve`:** the API and the worker in one process. It refuses a non-loopback `FAB_API_HOST` while a key is still the placeholder. fab handles SIGINT/SIGTERM itself rather than letting uvicorn re-raise them: it stops serving and claiming work, gives running runs 10 s, then aborts them. A second signal aborts at once. An aborted run is killed (goose and checks included) and ends `failed` with "fab was stopped while the task was <status>; retry the task". Tasks waiting for a human are untouched. Startup failures (Mongo unreachable, port in use, a mode without its executor) are reported and exit 3.
+- **`--tui`** opens the Textual UI, a thin client over the same `FabClient`:
+  - **Layout:** a live task table (`id | task | status | run id`, refreshed every 2 s in place, so the selection and scroll stay put); a scrollable detail pane with the same text as `--show`, but with an open question or decision first and key hints; the selected task's run log, followed over SSE.
+  - **Keys:** `a` answer (a dialog with the questions and a text area, `ctrl+s` sends), `y` approve (confirm dialog showing the plan or proposal), `n` reject (optional comment), `c` cancel (confirm), `t` retry, `r` refresh, `q` quit.
+  - **Errors:** API errors show as notifications, and an unreachable server shows in the status line; the UI never crashes on them.
+  - **Threads:** every call runs in a thread worker. The log follow checks for cancellation on each event, including SSE keep-alives.
 - **Exit codes:**
 
   | Code | Meaning |

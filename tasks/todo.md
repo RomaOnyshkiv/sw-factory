@@ -116,7 +116,7 @@
   - Verify: `uv run pytest tests/unit/test_cli.py tests/e2e/test_cli_flow.py`
   - Deps: T14 · Files: `src/fab/client.py`, `src/fab/cli/main.py`, `src/fab/cli/render.py`, tests
 
-- [ ] **T17: TUI** (M)
+- [x] **T17: TUI** (M)
   - Acceptance: `fab --tui` shows a live task table (`id | task | status | run id`), a detail pane (timeline, checks, pending question) and log follow; you can answer, approve, reject and cancel from dialogs.
   - Verify: `uv run pytest tests/unit/test_tui.py` (Textual `Pilot`), plus a manual check
   - Deps: T16 · Files: `src/fab/tui/app.py`, `tui/widgets.py`, `tui/app.tcss`, tests
