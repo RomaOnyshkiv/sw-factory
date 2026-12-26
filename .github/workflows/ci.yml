@@ -54,7 +54,7 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --locked
-      - run: uv run pytest tests/integration -q --junitxml=junit-integration.xml
+      - run: uv run pytest tests/integration tests/e2e -q --junitxml=junit-integration.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:

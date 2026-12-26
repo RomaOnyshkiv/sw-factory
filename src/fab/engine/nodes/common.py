@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Iterable
 from pathlib import Path
@@ -31,13 +32,17 @@ async def goose_turn(
     workspace: Path,
     prompt: str,
     resume: bool,
+    cancel: asyncio.Event | None = None,
 ) -> Signal:
     """Run one turn and return its signal; any goose failure becomes a :class:`StageFailed`."""
     session = session_name(run_id, stage)
     request = GooseRequest(
         stage=stage, prompt=prompt, workspace=workspace, session=session, resume=resume
     )
-    result = await executor.run(request, on_output=lambda line: log.debug("%s", line))
+    raise_if_cancelled(cancel)
+    result = await executor.run(
+        request, on_output=lambda line: log.debug("%s", line), cancel=cancel
+    )
     await repos.runs.add_goose_session(run_id, session)
     if result.status is not GooseStatus.OK or result.signal is None:
         raise StageFailed(f"goose {result.status.value}: {result.error or 'no result'}")
@@ -76,3 +81,8 @@ def failure_report(checks: Iterable[Check], guard_problems: list[str]) -> str:
     if guard_problems:
         parts.append(test_guard.report(guard_problems))
     return "\n\n".join(parts) or "All checks passed."
+
+
+def raise_if_cancelled(cancel: asyncio.Event | None) -> None:
+    if cancel is not None and cancel.is_set():
+        raise StageFailed("cancelled")

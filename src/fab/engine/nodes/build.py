@@ -27,6 +27,7 @@ from fab.engine.nodes.common import (
     done_or_questions,
     failure_report,
     goose_turn,
+    raise_if_cancelled,
     session_name,
     stack_of,
     workspace_of,
@@ -103,11 +104,11 @@ class BuildStage:
                 mode="initial", resume=False, stack=stack, stack_context=profile.prompt_context()
             )
 
-        signal = await self._turn(run.id, workspace, prompt)
+        signal = await self._turn(ctx, workspace, prompt)
         while True:
             if isinstance(signal, Questions):
                 return NeedInput(signal.questions)
-            checks = await self._gate(run.id, profile, workspace)
+            checks = await self._gate(ctx, profile, workspace)
             problems = await asyncio.to_thread(test_guard.check, workspace)
             if all(check.passed for check in checks) and not problems:
                 return Done(_summary(signal, checks))
@@ -126,35 +127,41 @@ class BuildStage:
                 attempt=attempt,
                 max_attempts=self.max_fix_attempts,
             )
-            signal = await self._turn(run.id, workspace, fix)
+            signal = await self._turn(ctx, workspace, fix)
 
     # --- helpers ------------------------------------------------------------------------------
 
     async def _turn(
-        self, run_id: str, workspace: Path, prompt: BuildPrompt
+        self, ctx: StageContext, workspace: Path, prompt: BuildPrompt
     ) -> Questions | StageDone:
         signal = await goose_turn(
             self.repos,
             self.executor,
-            run_id=run_id,
+            run_id=ctx.run_id,
             stage=Stage.BUILD,
             workspace=workspace,
             prompt=prompt.render(),
             resume=prompt.resume,
+            cancel=ctx.cancel,
         )
         return done_or_questions(signal, Stage.BUILD)
 
-    async def _gate(self, run_id: str, profile: StackProfile, workspace: Path) -> list[Check]:
+    async def _gate(self, ctx: StageContext, profile: StackProfile, workspace: Path) -> list[Check]:
         """Run the build + unit checks in order and record every result on the run."""
         specs = await asyncio.to_thread(profile.checks, workspace)
         gate = [spec for spec in specs if spec.kind in GATE_KINDS]
         if not any(spec.kind is CheckKind.UNIT for spec in gate):
             raise StageFailed(f"stack {profile.id!r} defines no unit check for this workspace")
         checks = await run_all(
-            self.checks, gate, workspace, on_output=lambda line: log.debug("%s", line)
+            self.checks,
+            gate,
+            workspace,
+            on_output=lambda line: log.debug("%s", line),
+            cancel=ctx.cancel,
         )
         for check in checks:
-            await self.repos.runs.add_check(run_id, check)
+            await self.repos.runs.add_check(ctx.run_id, check)
+        raise_if_cancelled(ctx.cancel)
         return checks
 
 

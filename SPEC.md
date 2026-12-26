@@ -263,6 +263,8 @@ tasks:  { _id: "t_7k2m9q4a", short_name: "ABC-123" | "add csv export reports",
           source: {type: prompt|file|jira, ref, content_hash}, destination: {type: repo|local, value},
           stack: "rust" | "esp32-idf" | ... (null until detected/chosen), stack_forced: bool,
           owner: "<os user or api key name>", status, current_run_id, branch, pr_url,
+          claimed_by, claimed_until,          # worker lease (atomic claim, renewed by heartbeat)
+          pending_resume, cancel_requested_by, # set by any channel, acted on by the worker
           created_at, updated_at }
 runs:   { _id: "r_x3p0k7ad", task_id, attempt_no (>=1), fix_attempts,
           stage_history: [{stage: intake|plan|build|verify|fix|deliver, outcome: running|succeeded|failed|cancelled,
@@ -409,7 +411,9 @@ src/fab/
   engine/graph.py        → LangGraph state graph (nodes + edges)
   engine/nodes/          → intake.py plan.py build.py verify.py fix.py deliver.py
   engine/prompts/        → goose instruction templates (*.md, Jinja2)
-  engine/worker.py       → queue polling, concurrency control
+  engine/worker.py       → queue polling, concurrency control: atomic lease claims in Mongo, ≤ FAB_MAX_CONCURRENT_RUNS
+                           runs (a run waiting on a human frees its slot), heartbeat → cancel (kills goose), crash recovery
+  services/tasks.py      → submit / list / answer / decide / cancel / retry for every channel; it records, the worker drives
   goose/executor.py      → GooseExecutor protocol, Local + Remote implementations
   stacks/                → base.py (StackProfile, Check), registry.py, python.py java.py node.py rust.py
                            esp32_micropython.py esp32_circuitpython.py esp32_idf.py esp32_platformio.py

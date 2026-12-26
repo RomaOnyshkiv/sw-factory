@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -25,6 +26,8 @@ class StageContext:
     """FIX only: what failed in the last VERIFY."""
     scope_approved: bool = False
     """FIX only: the human approved the out-of-scope proposal."""
+    cancel: asyncio.Event | None = field(default=None, compare=False)
+    """Set when the run is cancelled: goose and running checks are killed."""
 
 
 @dataclass(frozen=True)

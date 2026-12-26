@@ -82,7 +82,7 @@ class PlanStage:
             answer=ctx.answer,
             feedback=ctx.feedback,
         )
-        signal = await self._turn(run.id, intake.workspace, prompt)
+        signal = await self._turn(ctx, intake.workspace, prompt)
         if isinstance(signal, Questions):
             return NeedInput(signal.questions)
 
@@ -95,7 +95,7 @@ class PlanStage:
                 enabled=self.registry.ids,
                 problems=problems,
             )
-            signal = await self._turn(run.id, intake.workspace, correction)
+            signal = await self._turn(ctx, intake.workspace, correction)
             if isinstance(signal, Questions):
                 return NeedInput(signal.questions)
             problems = await self._problems(intake, signal)
@@ -111,16 +111,17 @@ class PlanStage:
     # --- helpers ------------------------------------------------------------------------------
 
     async def _turn(
-        self, run_id: str, workspace: Path, prompt: PlanPrompt
+        self, ctx: StageContext, workspace: Path, prompt: PlanPrompt
     ) -> Questions | StageDone:
         signal = await goose_turn(
             self.repos,
             self.executor,
-            run_id=run_id,
+            run_id=ctx.run_id,
             stage=Stage.PLAN,
             workspace=workspace,
             prompt=prompt.render(),
             resume=prompt.resume,
+            cancel=ctx.cancel,
         )
         return done_or_questions(signal, Stage.PLAN)
 

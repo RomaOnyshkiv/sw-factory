@@ -182,6 +182,14 @@ class Task(_Model):
     current_run_id: Id | None = None
     branch: str | None = None
     pr_url: str | None = None
+    # --- worker coordination (SPEC §5 engine/worker.py) ---
+    claimed_by: str | None = None
+    """Worker currently driving the task's run; valid until ``claimed_until``."""
+    claimed_until: AwareDatetime | None = None
+    pending_resume: bool = False
+    """The open question/approval was answered: a worker should resume the run."""
+    cancel_requested_by: str | None = None
+    """Someone asked to cancel; the worker stops goose and the run ends ``cancelled``."""
     created_at: AwareDatetime
     updated_at: AwareDatetime
 

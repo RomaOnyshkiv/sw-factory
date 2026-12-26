@@ -63,7 +63,7 @@ stage_integration() {
   fi
   local uv
   uv="$(uv_bin)"
-  "$uv" run pytest tests/integration -q --junitxml="$REPORTS_DIR/junit-integration.xml"
+  "$uv" run pytest tests/integration tests/e2e -q --junitxml="$REPORTS_DIR/junit-integration.xml"
 }
 
 case "${1:-}" in

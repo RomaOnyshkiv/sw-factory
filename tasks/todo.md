@@ -89,7 +89,7 @@
   - Verify: `uv run pytest tests/integration/test_local_delivery.py`
   - Deps: T11 · Files: `src/fab/integrations/git.py`, `src/fab/engine/nodes/deliver.py`, `src/fab/engine/workspace.py`, tests
 
-- [ ] **T13: Worker, queue, cancel, retry** (S)
+- [x] **T13: Worker, queue, cancel, retry** (S)
   - Acceptance: the worker claims `queued` tasks atomically and respects `FAB_MAX_CONCURRENT_RUNS` (default 1); a task waiting on a human frees its slot; cancel kills goose and marks the task `cancelled`; retry creates a new run id. The engine-level e2e test passes SC-1, 5, 6 and 8.
   - Verify: `uv run pytest tests/integration/test_worker.py tests/e2e/test_engine_happy_path.py`
   - Deps: T12 · Files: `src/fab/engine/worker.py`, `src/fab/services/tasks.py`, tests

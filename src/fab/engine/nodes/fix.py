@@ -135,6 +135,7 @@ class FixStage:
                 workspace=workspace,
                 prompt=next_prompt.render(),
                 resume=next_prompt.resume,
+                cancel=ctx.cancel,
             )
             if isinstance(signal, Questions):
                 return NeedInput(signal.questions)

@@ -15,7 +15,12 @@ from fab.db.repos import Repos
 from fab.domain.enums import CheckKind
 from fab.engine import test_guard
 from fab.engine.checks import CheckRunner, LocalCheckRunner, run_all
-from fab.engine.nodes.common import failure_report, stack_of, workspace_of
+from fab.engine.nodes.common import (
+    failure_report,
+    raise_if_cancelled,
+    stack_of,
+    workspace_of,
+)
 from fab.engine.nodes.intake import Intake
 from fab.engine.results import StageContext, VerifyReport
 from fab.stacks.base import ordered
@@ -39,10 +44,15 @@ class VerifyStage:
         # Hardware-in-the-loop needs a flash approval first (T31); off by default (SPEC §2a).
         specs = [spec for spec in specs if spec.kind is not CheckKind.HIL]
         checks = await run_all(
-            self.checks, specs, workspace, on_output=lambda line: log.debug("%s", line)
+            self.checks,
+            specs,
+            workspace,
+            on_output=lambda line: log.debug("%s", line),
+            cancel=ctx.cancel,
         )
         for check in checks:
             await self.repos.runs.add_check(run.id, check)
+        raise_if_cancelled(ctx.cancel)
         problems = await asyncio.to_thread(test_guard.check, workspace)
 
         if all(check.passed for check in checks) and not problems:
