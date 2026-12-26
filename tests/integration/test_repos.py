@@ -21,6 +21,7 @@ from fab.domain.models import (
     Check,
     CheckKind,
     Destination,
+    FixProposalRecord,
     Interaction,
     InteractionKind,
     Run,
@@ -304,6 +305,37 @@ async def test_increment_fix_attempts_is_atomic(db: Db) -> None:
 
     assert sorted(values) == [1, 2, 3, 4, 5]
     assert (await repo.get(run.id)).fix_attempts == 5
+
+
+async def test_fix_proposals_are_stored_and_approved_per_attempt(db: Db) -> None:
+    repo = RunRepo(db)
+    run = Run.new(task_id="t_abcdefgh", attempt_no=1)
+    await repo.insert(run)
+
+    def proposal(attempt: int, in_scope: bool) -> FixProposalRecord:
+        return FixProposalRecord(
+            attempt=attempt, in_scope=in_scope, files=["a.py"], reason="r", created_at=T0
+        )
+
+    await repo.add_fix_proposal(run.id, proposal(1, False))
+    await repo.add_fix_proposal(run.id, proposal(2, True))
+    await repo.add_fix_proposal(run.id, proposal(2, False))
+    await repo.approve_fix_proposal(run.id, 2)
+
+    stored = await repo.get(run.id)
+    assert [(p.attempt, p.in_scope, p.approved) for p in stored.fix_proposals] == [
+        (1, False, False),  # other attempts are untouched
+        (2, True, False),  # in scope: needs no approval
+        (2, False, True),
+    ]
+    latest = stored.fix_proposal(2)
+    assert latest is not None and latest.accepted and not latest.in_scope
+    assert stored.fix_proposal(3) is None
+
+    with pytest.raises(NotFound):
+        await repo.add_fix_proposal("r_missing0", proposal(1, True))
+    with pytest.raises(NotFound):
+        await repo.approve_fix_proposal("r_missing0", 1)
 
 
 async def test_run_update_and_missing(db: Db) -> None:

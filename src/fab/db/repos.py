@@ -10,7 +10,9 @@ Rules:
 
 from __future__ import annotations
 
-from datetime import datetime
+import builtins
+from collections.abc import Iterable
+from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import PurePath
 from typing import Any
@@ -25,6 +27,7 @@ from fab.domain.models import (
     Artifact,
     Check,
     Event,
+    FixProposalRecord,
     Interaction,
     Run,
     Stage,
@@ -34,9 +37,10 @@ from fab.domain.models import (
     Task,
     utc_now,
 )
-from fab.domain.transitions import assert_transition
+from fab.domain.transitions import HUMAN_WAIT, assert_transition
 
 _PROTECTED = frozenset({"id", "_id", "status"})
+_HUMAN_WAIT = sorted(s.value for s in HUMAN_WAIT)
 
 
 class RepoError(Exception):
@@ -200,6 +204,82 @@ class TaskRepo(_Repo):
             raise NotFound("task", task_id)
         return _from_doc(Task, doc)
 
+    # --- worker coordination ------------------------------------------------------------------
+
+    async def claim(
+        self, worker: str, *, lease_s: float, now: datetime | None = None
+    ) -> Task | None:
+        """Atomically take the oldest task that needs a worker: queued, or answered and waiting
+        to be resumed. Tasks with a cancel request or a live lease are skipped."""
+        ts = now or utc_now()
+        doc = await self.col.find_one_and_update(
+            {
+                "$and": [
+                    {
+                        "$or": [
+                            {"status": Status.QUEUED.value},
+                            {"pending_resume": True, "status": {"$in": _HUMAN_WAIT}},
+                        ]
+                    },
+                    {"$or": [{"claimed_until": None}, {"claimed_until": {"$lt": ts}}]},
+                    {"cancel_requested_by": None},
+                ]
+            },
+            {
+                "$set": {
+                    "claimed_by": worker,
+                    "claimed_until": ts + timedelta(seconds=lease_s),
+                    "pending_resume": False,
+                }
+            },
+            sort=[("created_at", ASCENDING), ("_id", ASCENDING)],
+            return_document=ReturnDocument.AFTER,
+        )
+        return None if doc is None else _from_doc(Task, doc)
+
+    async def renew(
+        self, task_id: str, worker: str, *, lease_s: float, now: datetime | None = None
+    ) -> Task | None:
+        """Extend ``worker``'s lease; ``None`` if the task is no longer claimed by it."""
+        ts = now or utc_now()
+        doc = await self.col.find_one_and_update(
+            {"_id": task_id, "claimed_by": worker},
+            {"$set": {"claimed_until": ts + timedelta(seconds=lease_s)}},
+            return_document=ReturnDocument.AFTER,
+        )
+        return None if doc is None else _from_doc(Task, doc)
+
+    async def release(self, task_id: str, worker: str) -> None:
+        await self.col.update_one(
+            {"_id": task_id, "claimed_by": worker},
+            {"$set": {"claimed_by": None, "claimed_until": None}},
+        )
+
+    async def request_resume(self, task_id: str) -> None:
+        result = await self.col.update_one({"_id": task_id}, {"$set": {"pending_resume": True}})
+        if result.matched_count == 0:
+            raise NotFound("task", task_id)
+
+    async def request_cancel(self, task_id: str, by: str) -> Task:
+        """Record a cancel request (first one wins) and return the task as it is now."""
+        await self.col.update_one(
+            {"_id": task_id, "cancel_requested_by": None}, {"$set": {"cancel_requested_by": by}}
+        )
+        return await self.get(task_id)
+
+    async def unclaimed(
+        self, statuses: Iterable[Status], *, now: datetime | None = None
+    ) -> builtins.list[Task]:
+        """Tasks in ``statuses`` that no live worker holds (for recovery after a crash)."""
+        ts = now or utc_now()
+        cursor = self.col.find(
+            {
+                "status": {"$in": [s.value for s in statuses]},
+                "$or": [{"claimed_until": None}, {"claimed_until": {"$lt": ts}}],
+            }
+        ).sort([("created_at", ASCENDING), ("_id", ASCENDING)])
+        return [_from_doc(Task, d) async for d in cursor]
+
 
 # --- runs -------------------------------------------------------------------------------------
 
@@ -230,6 +310,42 @@ class RunRepo(_Repo):
 
     async def add_artifact(self, run_id: str, artifact: Artifact) -> None:
         await self._push(run_id, "artifacts", artifact)
+
+    async def add_fix_proposal(self, run_id: str, proposal: FixProposalRecord) -> None:
+        await self._push(run_id, "fix_proposals", proposal)
+
+    async def approve_fix_proposal(self, run_id: str, attempt: int) -> None:
+        """Mark attempt ``attempt``'s pending out-of-scope proposal as approved by the human."""
+        pending = {"p.attempt": attempt, "p.in_scope": False, "p.approved": False}
+        result = await self.col.update_one(
+            {"_id": run_id},
+            {"$set": {"fix_proposals.$[p].approved": True}},
+            array_filters=[pending],
+        )
+        if result.matched_count == 0:
+            raise NotFound("run", run_id)
+
+    async def set_fix_tree(self, run_id: str, attempt: int, tree: str) -> str:
+        """Record the tree at the start of fix attempt ``attempt`` once; return the stored one."""
+        key = f"fix_trees.{attempt}"
+        doc = await self.col.find_one_and_update(
+            {"_id": run_id, key: {"$exists": False}},
+            {"$set": {key: tree}},
+            projection={"fix_trees": 1},
+            return_document=ReturnDocument.AFTER,
+        )
+        if doc is None:
+            run = await self.get(run_id)  # raises NotFound for a missing run
+            return run.fix_trees[str(attempt)]
+        return str(doc["fix_trees"][str(attempt)])
+
+    async def add_goose_session(self, run_id: str, session: str) -> None:
+        """Remember a goose session name (idempotent), so the next turn can ``--resume`` it."""
+        result = await self.col.update_one(
+            {"_id": run_id}, {"$addToSet": {"goose_sessions": session}}
+        )
+        if result.matched_count == 0:
+            raise NotFound("run", run_id)
 
     async def start_stage(self, run_id: str, stage: Stage, *, now: datetime | None = None) -> None:
         record = StageRecord(stage=stage, started_at=now or utc_now())

@@ -369,3 +369,53 @@ async def test_nodes_are_idempotent_when_rerun(
 
     assert again["pending"] is not None and again["pending"]["interaction_id"] == it.id
     assert len(await repos.events.list_for_task(task.id)) == events_before
+
+
+# --- workspace cleanup --------------------------------------------------------------------------
+
+
+async def test_cleanup_runs_on_failure_and_cancel_but_not_on_success(
+    db: Db, checkpointer: MongoDBSaver, task: Task
+) -> None:
+    ok = ScriptedStages()
+    eng = engine(db, checkpointer, ok)
+    await eng.start(task.id)
+    await eng.decide(task.id, approved=True, by="roma")
+    assert ok.calls["cleanup"] == []  # DELIVER releases its own workspace
+
+    failing = ScriptedStages(build_results=[])  # build raises: no scripted result
+    second = Task.new(
+        source=Source.prompt("Other"), destination=Destination.local("/srv/app"), owner="roma"
+    )
+    await Repos(db).tasks.insert(second)
+    eng = engine(db, checkpointer, failing)
+    await eng.start(second.id)
+    out = await eng.decide(second.id, approved=True, by="roma")
+    assert out.status is Status.FAILED
+    [ctx] = failing.calls["cleanup"]
+    assert (ctx.task_id, ctx.run_id) == (second.id, out.run_id)
+
+    third = Task.new(
+        source=Source.prompt("Third"), destination=Destination.local("/srv/app"), owner="roma"
+    )
+    await Repos(db).tasks.insert(third)
+    waiting = ScriptedStages()
+    eng = engine(db, checkpointer, waiting)
+    out = await eng.start(third.id)
+    await eng.cancel(third.id, by="roma")
+    [ctx] = waiting.calls["cleanup"]
+    assert ctx.run_id == out.run_id
+
+
+async def test_cleanup_failure_is_reported_not_raised(
+    db: Db, checkpointer: MongoDBSaver, task: Task
+) -> None:
+    stages = ScriptedStages(build_results=[], cleanup_error=RuntimeError("worktree locked"))
+    eng = engine(db, checkpointer, stages)
+    await eng.start(task.id)
+
+    out = await eng.decide(task.id, approved=True, by="roma")
+
+    assert out.status is Status.FAILED
+    run = await Repos(db).runs.get(out.run_id)
+    assert run.error is not None and run.error.endswith("(cleanup failed: worktree locked)")

@@ -59,42 +59,43 @@
 
 ## Phase 3: Happy path (prompt → python → local)
 
-- [ ] **T7: Stack profile base, registry, python profile** (M)
+- [x] **T7: Stack profile base, registry, python profile** (M)
   - Acceptance: `StackProfile` protocol plus `Check` model; a registry loads profiles from the `fab.stacks` entry points and filters them by `FAB_ENABLED_STACKS`; the `python` profile detects projects and builds its check list per SPEC §2a; `doctor()` reports which tools are missing; checks are run by `CheckRunner` (argument lists, timeout, log tail).
   - Verify: `uv run pytest tests/unit/test_stacks_registry.py tests/stacks/test_python.py` (sample `passing`/`failing` projects)
   - Deps: T3 · Files: `src/fab/stacks/base.py`, `registry.py`, `python.py`, `src/fab/engine/checks.py`, `tests/fixtures/sample_projects/python/*`
 
-- [ ] **T8: Requirement sources (prompt, file)** (S)
+- [x] **T8: Requirement sources (prompt, file)** (S)
   - Acceptance: loaders for prompt and `.md/.txt/.pdf/.docx` return normalised markdown plus a `content_hash`; an unsupported file type gives a clear error; the Jira loader is a stub interface until T20.
   - Verify: `uv run pytest tests/unit/test_sources.py`
   - Deps: T1 · Files: `src/fab/integrations/sources.py`, `tests/fixtures/requirements/*`, tests
 
-- [ ] **T9: PLAN node (SDD)** (M)
+- [x] **T9: PLAN node (SDD)** (M)
   - Acceptance: the prompt template has goose write `SPEC.md`, `tasks/plan.md` and `tasks/todo.md` and pick or confirm the stack; `questions.json` leads to `awaiting_input` and the answer resumes the same session; a finished plan leads to `awaiting_approval` showing the stack; reject + comment loops back into PLAN with the feedback.
   - Verify: `uv run pytest tests/integration/test_plan_node.py` (fake goose scenarios: clarify, approve, reject→revise)
   - Deps: T6, T7, T8 · Files: `src/fab/engine/nodes/plan.py`, `src/fab/engine/prompts/plan.md.j2`, `src/fab/engine/nodes/intake.py`, tests
 
-- [ ] **T10: BUILD node + unit-test gate** (M)
+- [x] **T10: BUILD node + unit-test gate** (M)
   - Acceptance: goose implements `todo.md` in the workspace and can ask questions mid-build; afterwards the fabric runs the profile's `build` and `unit` checks; a failure re-prompts goose with the report and counts toward `fix_attempts`; it moves on to VERIFY only when they pass.
   - Verify: `uv run pytest tests/integration/test_build_node.py`
   - Deps: T9 · Files: `src/fab/engine/nodes/build.py`, `src/fab/engine/prompts/build.md.j2`, tests
 
-- [ ] **T11: VERIFY + FIX loop** (M)
+- [x] **T11: VERIFY + FIX loop** (M)
   - Acceptance: every profile check runs (unit, integration, e2e, static) and is recorded on the run; on failure, FIX needs a `fix_proposal.json` first, and `in_scope=false` raises a `scope_expansion` interrupt (approve continues, deny fails the run); the loop stops at `FAB_MAX_FIX_ATTEMPTS` with `failed`; deleted or skipped tests are detected and count as a failure.
   - Verify: `uv run pytest tests/integration/test_verify_fix.py` (scenarios: pass first time, pass on the 2nd attempt, exhaust 3, exhaust at a custom 5, scope deny, test deletion)
   - Deps: T10 · Files: `src/fab/engine/nodes/verify.py`, `src/fab/engine/nodes/fix.py`, `src/fab/engine/prompts/fix.md.j2`, `src/fab/engine/test_guard.py`, tests
 
-- [ ] **T12: Local delivery (worktree)** (M)
+- [x] **T12: Local delivery (worktree)** (M)
   - Acceptance: an existing repo gets a `git worktree` on `feature/…` and the user's checkout stays untouched (SC-18), with a warning if it has uncommitted changes; a non-repo path gets `git init` plus a `baseline` commit on `main`, then the branch; an empty or missing path is created. A run only works in its own worktree, and the worktree is cleaned up afterwards (the branch stays).
   - Verify: `uv run pytest tests/integration/test_local_delivery.py`
   - Deps: T11 · Files: `src/fab/integrations/git.py`, `src/fab/engine/nodes/deliver.py`, `src/fab/engine/workspace.py`, tests
 
-- [ ] **T13: Worker, queue, cancel, retry** (S)
+- [x] **T13: Worker, queue, cancel, retry** (S)
   - Acceptance: the worker claims `queued` tasks atomically and respects `FAB_MAX_CONCURRENT_RUNS` (default 1); a task waiting on a human frees its slot; cancel kills goose and marks the task `cancelled`; retry creates a new run id. The engine-level e2e test passes SC-1, 5, 6 and 8.
   - Verify: `uv run pytest tests/integration/test_worker.py tests/e2e/test_engine_happy_path.py`
   - Deps: T12 · Files: `src/fab/engine/worker.py`, `src/fab/services/tasks.py`, tests
 
 ### ✅ Checkpoint 3: engine e2e green with fake goose, plus one **real goose** smoke run on a tiny Python prompt. Review with the human
+  - Done 2026-12-26: fake-goose e2e green (SC-1, 5, 6, 8); real goose smoke run completed in 3.2 min, delivered `feature/create_a_small_python_library_named_slugger_with_a_function`, all checks green.
 
 ---
 

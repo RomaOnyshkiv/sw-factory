@@ -22,6 +22,7 @@ Rules that keep resume safe:
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, Literal, TypedDict, cast
 
@@ -39,8 +40,18 @@ from fab.domain.models import (
     StageOutcome,
     Status,
 )
-from fab.domain.transitions import TERMINAL, waiting_status_for
-from fab.engine.results import Done, NeedInput, NeedScopeApproval, StageContext, Stages
+from fab.domain.transitions import HUMAN_WAIT, TERMINAL, waiting_status_for
+from fab.engine.cancel import CancelBoard
+from fab.engine.results import (
+    Done,
+    NeedInput,
+    NeedScopeApproval,
+    StageContext,
+    StageFailed,
+    Stages,
+)
+
+log = logging.getLogger("fab.engine")
 
 APPROVE = "approve"
 REJECT = "reject"
@@ -113,10 +124,12 @@ class Engine:
         stages: Stages,
         *,
         max_fix_attempts: int,
+        cancels: CancelBoard | None = None,
     ) -> None:
         self.repos = repos
         self.stages = stages
         self.max_fix_attempts = max_fix_attempts
+        self.cancels = cancels or CancelBoard()
         self.graph = self._wire().compile(checkpointer=checkpointer)
 
     # --- public API ---------------------------------------------------------------------------
@@ -152,6 +165,26 @@ class Engine:
         await self.repos.interactions.answer(it.id, encode_decision(approved, comment), by=by)
         return await self._resume(task_id, it.run_id)
 
+    async def resume(self, task_id: str) -> RunOutcome:
+        """Resume a run whose open interaction was answered (the worker's path)."""
+        task = await self.repos.tasks.get(task_id)
+        if task.status not in HUMAN_WAIT or task.current_run_id is None:
+            raise EngineError(f"task {task_id} is {task.status.value}; nothing to resume")
+        if await self.repos.interactions.open_for_task(task_id) is not None:
+            raise EngineError(f"task {task_id} still waits for an answer")
+        return await self._resume(task_id, task.current_run_id)
+
+    async def abandon(self, task_id: str, reason: str) -> None:
+        """End a run that nobody drives any more (its worker died mid-stage)."""
+        task = await self.repos.tasks.get(task_id)
+        if task.status in TERMINAL:
+            return
+        if task.current_run_id is None or task.status is Status.QUEUED:  # no run got going
+            await self.repos.tasks.transition(task_id, task.status, Status.FAILED)
+            return
+        state: RunState = {"task_id": task_id, "run_id": task.current_run_id, "error": reason}
+        await self._fail(state)
+
     async def cancel(self, task_id: str, *, by: str) -> None:
         """Stop a task: close its open interaction and mark it cancelled."""
         task = await self.repos.tasks.get(task_id)
@@ -162,6 +195,8 @@ class Engine:
         await self.repos.tasks.transition(
             task_id, task.status, Status.CANCELLED, run_id=task.current_run_id
         )
+        if task.current_run_id is not None:
+            await self._cleanup(task_id, task.current_run_id)
 
     # --- helpers ------------------------------------------------------------------------------
 
@@ -200,6 +235,22 @@ class Engine:
             await self.repos.runs.end_stage(run_id, last.stage, StageOutcome.SUCCEEDED)
         await self.repos.runs.start_stage(run_id, stage)
 
+    async def _stop(self, state: RunState) -> RunState | None:
+        """Route to the end if someone asked to cancel (checked before every stage)."""
+        task = await self.repos.tasks.get(state["task_id"])
+        if task.cancel_requested_by is None:
+            return None
+        return {"route": "fail", "error": f"cancelled by {task.cancel_requested_by}"}
+
+    async def _cleanup(self, task_id: str, run_id: str) -> str | None:
+        """Release the run's workspace; a failure here is reported, never raised."""
+        try:
+            await self.stages.cleanup(StageContext(task_id=task_id, run_id=run_id))
+        except Exception as exc:  # noqa: BLE001 - cleanup must not hide the real outcome
+            log.warning("cleanup of run %s failed: %s", run_id, exc)
+            return str(exc)
+        return None
+
     async def _close_open_stage(self, run_id: str, outcome: StageOutcome) -> None:
         run = await self.repos.runs.get(run_id)
         if run.stage_history and run.stage_history[-1].outcome is StageOutcome.RUNNING:
@@ -222,6 +273,7 @@ class Engine:
             fix_attempt=state.get("fix_attempt", 0) if stage is Stage.FIX else 0,
             verify_report=state.get("verify_report") if stage is Stage.FIX else None,
             scope_approved=state.get("scope_approved", False) if stage is Stage.FIX else False,
+            cancel=self.cancels.event(state["run_id"]),
         )
 
     @staticmethod
@@ -239,11 +291,15 @@ class Engine:
 
     @staticmethod
     def _crash(stage: Stage, exc: Exception) -> RunState:
+        if isinstance(exc, StageFailed):
+            return {"route": "fail", "error": f"{stage.value} failed: {exc}"}
         return {"route": "fail", "error": f"{stage.value} stage crashed: {exc}"}
 
     # --- nodes --------------------------------------------------------------------------------
 
     async def _plan(self, state: RunState) -> RunState:
+        if (stop := await self._stop(state)) is not None:
+            return stop
         await self._enter(state, Status.PLANNING)
         await self._open_stage(state["run_id"], Stage.PLAN)
         try:
@@ -265,6 +321,8 @@ class Engine:
         }
 
     async def _build(self, state: RunState) -> RunState:
+        if (stop := await self._stop(state)) is not None:
+            return stop
         await self._enter(state, Status.BUILDING)
         await self._open_stage(state["run_id"], Stage.BUILD)
         try:
@@ -277,6 +335,8 @@ class Engine:
         return {"route": "verify", "resumed": None}
 
     async def _verify(self, state: RunState) -> RunState:
+        if (stop := await self._stop(state)) is not None:
+            return stop
         await self._enter(state, Status.VERIFYING)
         await self._open_stage(state["run_id"], Stage.VERIFY)
         try:
@@ -304,6 +364,8 @@ class Engine:
         }
 
     async def _fix(self, state: RunState) -> RunState:
+        if (stop := await self._stop(state)) is not None:
+            return stop
         await self._enter(state, Status.FIXING)
         await self._open_stage(state["run_id"], Stage.FIX)
         try:
@@ -327,6 +389,8 @@ class Engine:
         return {"route": "verify", "resumed": None, "scope_approved": False}
 
     async def _deliver(self, state: RunState) -> RunState:
+        if (stop := await self._stop(state)) is not None:
+            return stop
         await self._enter(state, Status.DELIVERING)
         await self._open_stage(state["run_id"], Stage.DELIVER)
         try:
@@ -339,10 +403,18 @@ class Engine:
         return {"route": "end"}
 
     async def _fail(self, state: RunState) -> RunState:
+        task = await self.repos.tasks.get(state["task_id"])
+        cancelled = task.cancel_requested_by is not None
         error = state.get("error") or "run failed"
-        await self._close_open_stage(state["run_id"], StageOutcome.FAILED)
+        if cancelled:  # goose or a check was killed on purpose: not a failure
+            error = f"cancelled by {task.cancel_requested_by}"
+        outcome = StageOutcome.CANCELLED if cancelled else StageOutcome.FAILED
+        await self._close_open_stage(state["run_id"], outcome)
+        if problem := await self._cleanup(state["task_id"], state["run_id"]):
+            error = f"{error} (cleanup failed: {problem})"
         await self.repos.runs.update(state["run_id"], error=error)
-        await self._enter(state, Status.FAILED)
+        await self._enter(state, Status.CANCELLED if cancelled else Status.FAILED)
+        self.cancels.drop(state["run_id"])
         return {"route": "end"}
 
     async def _request_human(self, state: RunState) -> RunState:

@@ -11,7 +11,7 @@ import contextlib
 import os
 import signal
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -29,10 +29,20 @@ from fab.goose.protocol import (
     read_signal,
     repair_prompt,
 )
+from fab.proc import child_env, kill_group
+
+__all__ = [
+    "GooseExecutor",
+    "GooseRequest",
+    "GooseResult",
+    "GooseStatus",
+    "LocalGooseExecutor",
+    "OutputSink",
+    "child_env",
+]
 
 OutputSink = Callable[[str], None]
 
-_SECRET_PREFIXES = ("FAB_", "GITHUB_", "GH_", "JIRA_")
 PROMPTS_DIR = "prompts"
 
 
@@ -73,11 +83,6 @@ class GooseExecutor(Protocol):
         on_output: OutputSink | None = None,
         cancel: asyncio.Event | None = None,
     ) -> GooseResult: ...
-
-
-def child_env(environ: Mapping[str, str]) -> dict[str, str]:
-    """Environment for goose: everything except the fabric's own secrets and config."""
-    return {k: v for k, v in environ.items() if not k.startswith(_SECRET_PREFIXES)}
 
 
 class LocalGooseExecutor:
@@ -181,7 +186,7 @@ class LocalGooseExecutor:
                 if status is GooseStatus.OK
                 else f"goose failed with exit code {proc.returncode}"
             )
-            _kill_group(proc.pid, signal.SIGKILL)  # reap anything goose left running
+            kill_group(proc.pid, signal.SIGKILL)  # reap anything goose left running
         else:
             status = GooseStatus.CANCELLED if canceller in done else GooseStatus.TIMEOUT
             error = (
@@ -196,10 +201,10 @@ class LocalGooseExecutor:
         return GooseResult(status, exit_code=proc.returncode, error=error)
 
     async def _terminate(self, proc: asyncio.subprocess.Process) -> None:
-        _kill_group(proc.pid, signal.SIGTERM)
+        kill_group(proc.pid, signal.SIGTERM)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(proc.wait(), timeout=self.kill_grace_s)
-        _kill_group(proc.pid, signal.SIGKILL)
+        kill_group(proc.pid, signal.SIGKILL)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(proc.wait(), timeout=self.kill_grace_s)
 
@@ -221,11 +226,6 @@ async def _pump(proc: asyncio.subprocess.Process, on_output: OutputSink | None) 
     async for raw in proc.stdout:
         if on_output is not None:
             on_output(raw.decode("utf-8", errors="replace").rstrip("\r\n"))
-
-
-def _kill_group(pgid: int, sig: signal.Signals) -> None:
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(pgid, sig)
 
 
 def _ok(signal_: Signal, *, repaired: bool = False) -> GooseResult:

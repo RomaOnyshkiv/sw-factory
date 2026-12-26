@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Protocol
+
+
+class StageFailed(Exception):
+    """A stage cannot go on for a reason the user must see as-is (bad input, missing toolchain,
+    goose gave up). Unlike any other exception it is not reported as a crash."""
 
 
 @dataclass(frozen=True)
@@ -20,6 +26,8 @@ class StageContext:
     """FIX only: what failed in the last VERIFY."""
     scope_approved: bool = False
     """FIX only: the human approved the out-of-scope proposal."""
+    cancel: asyncio.Event | None = field(default=None, compare=False)
+    """Set when the run is cancelled: goose and running checks are killed."""
 
 
 @dataclass(frozen=True)
@@ -51,3 +59,6 @@ class Stages(Protocol):
     async def verify(self, ctx: StageContext) -> VerifyReport: ...
     async def fix(self, ctx: StageContext) -> Done | NeedInput | NeedScopeApproval: ...
     async def deliver(self, ctx: StageContext) -> Done: ...
+    async def cleanup(self, ctx: StageContext) -> None:
+        """The run failed or was cancelled: release its workspace (DELIVER releases its own)."""
+        ...

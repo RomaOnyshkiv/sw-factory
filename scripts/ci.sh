@@ -44,7 +44,10 @@ stage_lint() {
 stage_unit() {
   local uv
   uv="$(uv_bin)"
-  "$uv" run pytest tests/unit -q \
+  # Stack-profile tests (tests/stacks) call `uv` themselves, so it must be on PATH.
+  PATH="$(cd "$(dirname "$uv")" && pwd):$PATH"
+  export PATH
+  "$uv" run pytest tests/unit tests/stacks -q \
     --junitxml="$REPORTS_DIR/junit-unit.xml" \
     --cov=fab --cov-report=xml:"$REPORTS_DIR/coverage.xml" --cov-report=term
 }
@@ -60,7 +63,7 @@ stage_integration() {
   fi
   local uv
   uv="$(uv_bin)"
-  "$uv" run pytest tests/integration -q --junitxml="$REPORTS_DIR/junit-integration.xml"
+  "$uv" run pytest tests/integration tests/e2e -q --junitxml="$REPORTS_DIR/junit-integration.xml"
 }
 
 case "${1:-}" in

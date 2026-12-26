@@ -182,6 +182,14 @@ class Task(_Model):
     current_run_id: Id | None = None
     branch: str | None = None
     pr_url: str | None = None
+    # --- worker coordination (SPEC §5 engine/worker.py) ---
+    claimed_by: str | None = None
+    """Worker currently driving the task's run; valid until ``claimed_until``."""
+    claimed_until: AwareDatetime | None = None
+    pending_resume: bool = False
+    """The open question/approval was answered: a worker should resume the run."""
+    cancel_requested_by: str | None = None
+    """Someone asked to cancel; the worker stops goose and the run ends ``cancelled``."""
     created_at: AwareDatetime
     updated_at: AwareDatetime
 
@@ -237,12 +245,15 @@ class Check(_Model):
     command: list[str] = Field(min_length=1)
     """Argument vector; never a shell string (SPEC §8)."""
     exit_code: int
+    ok_exit_codes: list[int] = Field(default_factory=lambda: [0], min_length=1)
+    """Exit codes that count as a pass, e.g. pytest's 5 ("no tests collected") for optional
+    suites."""
     duration_s: float = Field(ge=0)
     log_tail: str = ""
 
     @property
     def passed(self) -> bool:
-        return self.exit_code == 0
+        return self.exit_code in self.ok_exit_codes
 
 
 class Artifact(_Model):
@@ -250,6 +261,22 @@ class Artifact(_Model):
     path: str
     sha256: Sha256
     size: int = Field(ge=0)
+
+
+class FixProposalRecord(_Model):
+    """What goose proposed before editing in FIX (SPEC §3 "Scope check")."""
+
+    attempt: int = Field(ge=1)
+    in_scope: bool
+    files: list[str] = Field(default_factory=list)
+    reason: str
+    approved: bool = False
+    """The human approved this out-of-scope proposal (in-scope ones need no approval)."""
+    created_at: AwareDatetime
+
+    @property
+    def accepted(self) -> bool:
+        return self.in_scope or self.approved
 
 
 class Run(_Model):
@@ -262,8 +289,18 @@ class Run(_Model):
     artifacts: list[Artifact] = Field(default_factory=list)
     workspace_path: PurePosixPath | None = None
     goose_sessions: list[str] = Field(default_factory=list)
+    fix_proposals: list[FixProposalRecord] = Field(default_factory=list)
+    fix_trees: dict[str, str] = Field(default_factory=dict)
+    """Fix attempt number -> git tree id of the workspace when the attempt began (file check)."""
+    base_commit: str | None = None
+    """Commit the run's feature branch was created from."""
     error: str | None = None
     created_at: AwareDatetime
+
+    def fix_proposal(self, attempt: int) -> FixProposalRecord | None:
+        """The latest proposal made in fix attempt ``attempt``."""
+        found = [p for p in self.fix_proposals if p.attempt == attempt]
+        return found[-1] if found else None
 
     @classmethod
     def new(cls, *, task_id: str, attempt_no: int, now: datetime | None = None) -> Self:
