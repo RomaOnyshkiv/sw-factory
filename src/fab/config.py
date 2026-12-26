@@ -78,6 +78,8 @@ class Settings(BaseSettings):
     goose_provider: str | None = None
     goose_model: str | None = None
     goose_runner_url: str = "http://goose:8421"
+    runner_token: SecretStr | None = None
+    """Shared with the goose_runner shim (docker/k8s only)."""
 
     # --- notifications ----------------------------------------------------------------------
     webhook_url: SecretStr | None = None
@@ -190,6 +192,12 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"FAB_API_KEYS still contains the placeholder {PLACEHOLDER_API_KEY!r}; "
                 f"set real keys for mode {self.mode.value}"
+            )
+        if self.mode is not Mode.LOCAL and (
+            self.runner_token is None or len(self.runner_token.get_secret_value()) < 16
+        ):
+            raise ValueError(
+                f"FAB_RUNNER_TOKEN (16+ characters) is required for mode {self.mode.value}"
             )
         return self
 

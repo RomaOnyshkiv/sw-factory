@@ -90,7 +90,7 @@ class BuildStage:
         run = await self.repos.runs.get(ctx.run_id)
         workspace = workspace_of(run)
         stack = stack_of(task)
-        profile = self.intake.require_stack(stack)
+        profile = await self.intake.require_stack(stack)
 
         resumed = session_name(run.id, Stage.BUILD) in run.goose_sessions
         if resumed and ctx.answer:

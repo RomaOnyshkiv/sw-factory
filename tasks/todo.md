@@ -150,10 +150,11 @@
 
 ## Phase 6: Deployment
 
-- [ ] **T21: goose_runner shim + RemoteGooseExecutor** (M)
+- [x] **T21: goose_runner shim + RemoteGooseExecutor** (M)
   - Acceptance: a FastAPI shim in the goose container exposes `POST /run` (stream logs), `POST /exec` (check commands, argument lists only, cwd must be under the workspace root) and `POST /cancel`, protected by a shared token; `RemoteGooseExecutor` and the remote `CheckRunner` pass the same contract tests as the local ones.
   - Verify: `uv run pytest tests/integration/test_executor_contract.py` (parametrised local/remote)
-  - Deps: T5, T7 · Files: `goose_runner/app.py`, `src/fab/goose/remote.py`, `src/fab/engine/checks.py`, tests
+  - Deps: T5, T7 · Files: `src/goose_runner/app.py` (in `src/` so lint, types, bandit and coverage cover it), `src/fab/goose/remote.py`, `src/fab/engine/checks.py`, tests
+  - Done (2026-12-26): 36 contract tests (18 local + 18 through a real shim on uvicorn) plus the shim's own rules; the env entrypoint checked by hand. The toolchain check also goes through the shim (`POST /which`), so intake looks in the goose container. Still for T22: `GET /stacks` and `/readyz` should ask the runner in docker/k8s mode.
 
 - [ ] **T22: Images + compose + `fab --deploy docker`** (M)
   - Acceptance: `Dockerfile.fabric` (python 3.13-slim, non-root); `Dockerfile.goose` installs goose, the goose_runner and every `deploy/toolchains/*.sh` named in `FAB_STACKS` (empty = all); `compose.yaml` runs fabric, goose and mongo with the shared workspace and cache volumes; `fab --deploy docker [--down]`; `/readyz` OK (SC-9).

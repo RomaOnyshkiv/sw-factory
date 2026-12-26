@@ -54,7 +54,7 @@ dev = [
 path = "src/fab/__init__.py"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/fab"]
+packages = ["src/fab", "src/goose_runner"]
 
 [tool.uv]
 default-groups = ["dev"]
@@ -89,7 +89,7 @@ markers = [
 ]
 
 [tool.coverage.run]
-source = ["fab"]
+source = ["fab", "goose_runner"]
 branch = true
 
 [tool.bandit]

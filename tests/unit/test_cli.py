@@ -364,6 +364,7 @@ def test_unreachable_server_outside_local_mode_exits_3(
     api.healthy = False
     monkeypatch.setenv("FAB_MODE", "docker")
     monkeypatch.setenv("FAB_API_KEYS", f"me:{KEY}")
+    monkeypatch.setenv("FAB_RUNNER_TOKEN", "r" * 32)
     spawned: list[object] = []
     monkeypatch.setattr("fab.serve.spawn_background", lambda h: spawned.append(h) or 1)
     result = run("--list")
@@ -426,6 +427,7 @@ def test_doctor_asks_the_server_outside_local_mode(
 ) -> None:
     monkeypatch.setenv("FAB_MODE", "docker")
     monkeypatch.setenv("FAB_API_KEYS", f"me:{KEY}")
+    monkeypatch.setenv("FAB_RUNNER_TOKEN", "r" * 32)
     api.json("GET", "/api/v1/stacks", [{"id": "python", "available": True, "missing_tools": []},
                                        {"id": "rust", "available": False,
                                         "missing_tools": ["cargo"]}])  # fmt: skip

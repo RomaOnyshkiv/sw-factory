@@ -35,7 +35,14 @@ from typing import Any
 
 import yaml
 
-ENV_SEEN = ("GITHUB_TOKEN", "JIRA_API_TOKEN", "FAB_API_KEYS", "GOOSE_PROVIDER", "GOOSE_MODEL")
+ENV_SEEN = (
+    "GITHUB_TOKEN",
+    "JIRA_API_TOKEN",
+    "FAB_API_KEYS",
+    "FAB_RUNNER_TOKEN",
+    "GOOSE_PROVIDER",
+    "GOOSE_MODEL",
+)
 
 
 def parse_args(argv: list[str]) -> dict[str, Any]:

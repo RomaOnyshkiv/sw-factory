@@ -291,6 +291,7 @@ def test_build_notifier_picks_sinks_from_settings() -> None:
     docker = Settings(
         mode=Mode.DOCKER,
         api_keys={"ci": SecretStr("k" * 32)},
+        runner_token=SecretStr("r" * 32),
         webhook_url=SecretStr(HOOK),
         desktop_notify=True,
     )

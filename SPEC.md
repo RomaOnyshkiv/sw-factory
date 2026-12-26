@@ -206,6 +206,12 @@ These are the stacks of the *generated* software, not of the fabric itself. Each
     with cwd set to the workspace and env `GOOSE_PROVIDER`/`GOOSE_MODEL` passed only when they are configured.
   - `RemoteGooseExecutor`: calls the **goose-runner**, a small FastAPI shim built into the goose image that
     wraps the same `goose run` calls and streams logs back. The shim is part of this repo.
+    How it works (T21):
+    - The workspace volume is mounted at the same path in the fabric and goose containers, so the fabric still writes prompt files and reads `.fab/*.json` itself; only starting processes moves to the shim. `LocalGooseExecutor`/`RemoteGooseExecutor` share one turn loop, `LocalCheckRunner`/`RemoteCheckRunner` one check loop, and one contract suite runs against both.
+    - Endpoints, all behind `Authorization: Bearer $FAB_RUNNER_TOKEN` (16+ chars, compared in constant time; required by config in docker/k8s): `POST /run` (the shim builds the `goose run` command itself, so it can only start goose), `POST /exec` (a check command as an argument list), `POST /cancel` (SIGTERM, then SIGKILL), `POST /which` (missing toolchain binaries, for intake and `--doctor`), and an open `GET /healthz`.
+    - `/run` and `/exec` stream NDJSON: `line` events, a `ping` every 10 s while the child is quiet, and one `end` event with the outcome (`exited`, `timeout`, `cancelled`, `not_found`) and exit code. If the fabric disconnects, the job's whole process group is killed.
+    - The working directory and the prompt file must resolve inside `FAB_WORKSPACE_ROOT`. Children get the shim's environment without any `FAB_*`/`GITHUB_*`/`GH_*`/`JIRA_*` variable, so the token never reaches goose or a check.
+    - A runner that is unreachable or breaks its stream fails the stage with that message; it is never recorded as a goose or check failure.
 - **Questions from goose:** stage prompts tell goose to write questions to
   `<workspace>/.fab/questions.json` and stop. The fabric detects the file, saves the questions, and interrupts
   (`awaiting_input`). Answers are fed back by resuming the same goose session.
@@ -472,7 +478,7 @@ src/fab/
                            esp32_micropython.py esp32_circuitpython.py esp32_idf.py esp32_platformio.py
   integrations/github.py  jira.py  git.py  sources.py (prompt/file/jira loaders)
   notify/notifier.py     → webhook + desktop
-goose_runner/            → FastAPI shim that runs inside the goose image
+src/goose_runner/        → FastAPI shim that runs inside the goose image (stdlib-only parts of fab: proc, goose.command)
 deploy/
   docker/Dockerfile.fabric  Dockerfile.goose (build-arg FAB_STACKS)  compose.yaml
   toolchains/<stack_id>.sh                     → per-stack toolchain installers used by Dockerfile.goose

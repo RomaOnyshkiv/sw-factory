@@ -38,7 +38,7 @@ class VerifyStage:
         task = await self.repos.tasks.get(ctx.task_id)
         run = await self.repos.runs.get(ctx.run_id)
         workspace = workspace_of(run)
-        profile = self.intake.require_stack(stack_of(task))
+        profile = await self.intake.require_stack(stack_of(task))
 
         specs = ordered(await asyncio.to_thread(profile.checks, workspace))
         # Hardware-in-the-loop needs a flash approval first (T31); off by default (SPEC §2a).
