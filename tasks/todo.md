@@ -43,7 +43,7 @@
 
 ## Phase 2: Risk spikes
 
-- [ ] **T5: GooseExecutor (local) + file protocol + fake goose** (M)
+- [x] **T5: GooseExecutor (local) + file protocol + fake goose** (M)
   - Acceptance: `LocalGooseExecutor.run(stage, prompt, workspace, session, resume)` calls `goose run --name … -i …` and adds `--provider/--model` only when they are configured; it streams output to a log sink, kills the process group on cancel or timeout, and parses and validates `.fab/questions.json`, `fix_proposal.json` and `stage_done.json` against a schema; `tests/fixtures/fake_goose.py` follows a scenario YAML.
   - Verify: `uv run pytest tests/unit/test_goose_cmd.py tests/integration/test_goose_executor.py`
   - Deps: T2 · Files: `src/fab/goose/executor.py`, `src/fab/goose/protocol.py`, `tests/fixtures/fake_goose.py`, tests
