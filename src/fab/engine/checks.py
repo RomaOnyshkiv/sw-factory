@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import os
 import signal
 import time
@@ -28,6 +29,8 @@ OutputSink = Callable[[str], None]
 EXIT_NOT_FOUND = 127
 EXIT_TIMEOUT = 124
 EXIT_CANCELLED = 130
+
+_log = logging.getLogger("fab.checks")
 
 
 class CheckRunner(Protocol):
@@ -164,7 +167,15 @@ async def run_all(
     for spec in specs:
         if cancel is not None and cancel.is_set():
             break
+        _log.info("check %s: %s", spec.name, " ".join(spec.command))
         check = await runner.run(spec, workspace, on_output=on_output, cancel=cancel)
+        _log.info(
+            "check %s %s (exit %d, %.1fs)",
+            spec.name,
+            "passed" if check.passed else "FAILED",
+            check.exit_code,
+            check.duration_s,
+        )
         results.append(check)
         if not check.passed and spec.kind is CheckKind.BUILD:
             break

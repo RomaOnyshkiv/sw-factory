@@ -106,7 +106,7 @@
   - Verify: `uv run pytest tests/integration/test_api.py`
   - Deps: T13 · Files: `src/fab/api/app.py`, `api/auth.py`, `api/routes/tasks.py`, `api/routes/stacks.py`, tests
 
-- [ ] **T15: Logs streaming + artifacts** (S)
+- [x] **T15: Logs streaming + artifacts** (S)
   - Acceptance: `GET /tasks/{id}/logs` returns the text tail, and with `?follow=1` an SSE stream; `GET /tasks/{id}/artifacts/{name}` streams the file after checking the path stays inside the run directory; logs go through the secret-redaction filter.
   - Verify: `uv run pytest tests/integration/test_logs_artifacts.py`
   - Deps: T14 · Files: `src/fab/api/routes/logs.py`, `src/fab/logging.py`, tests

@@ -18,8 +18,9 @@ from fab import __version__
 from fab.api import problems
 from fab.api.auth import authenticate
 from fab.api.problems import problem_response
-from fab.api.routes import stacks, tasks
+from fab.api.routes import logs, stacks, tasks
 from fab.config import Settings
+from fab.logging import Redactor
 from fab.runtime import Runtime
 
 log = logging.getLogger("fab.api")
@@ -43,11 +44,13 @@ def create_app(runtime: Runtime, settings: Settings) -> FastAPI:
     )
     app.state.runtime = runtime
     app.state.settings = settings
+    app.state.redactor = Redactor.from_settings(settings)
     problems.install(app)
 
     api = APIRouter(prefix=API_PREFIX, dependencies=[Depends(_require_key)])
     api.include_router(tasks.router)
     api.include_router(stacks.router)
+    api.include_router(logs.router)
     app.include_router(api)
 
     def openapi() -> dict[str, Any]:
