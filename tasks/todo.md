@@ -48,7 +48,7 @@
   - Verify: `uv run pytest tests/unit/test_goose_cmd.py tests/integration/test_goose_executor.py`
   - Deps: T2 · Files: `src/fab/goose/executor.py`, `src/fab/goose/protocol.py`, `tests/fixtures/fake_goose.py`, tests
 
-- [ ] **T6: LangGraph skeleton + Mongo checkpointer + interrupts** (M) ⚠️ high risk
+- [x] **T6: LangGraph skeleton + Mongo checkpointer + interrupts** (M) ⚠️ high risk
   - Acceptance: a graph with stub nodes `intake→plan→approval→build→verify→(fix)→deliver` uses `interrupt()` for the gates; it resumes via `Command(resume=…)`; the state persists in Mongo, so killing the process at `awaiting_approval` and resuming in a new process finishes the run; the node status is mirrored to `TaskRepo`.
   - Verify: `uv run pytest tests/integration/test_graph_resume.py` (runs the resume in a subprocess)
   - Deps: T4, T5 · Files: `src/fab/engine/graph.py`, `src/fab/engine/state.py`, `src/fab/engine/checkpointer.py`, tests

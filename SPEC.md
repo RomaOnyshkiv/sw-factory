@@ -503,8 +503,9 @@ def branch_name(summary: str, jira_key: str | None = None) -> str:
 3. A Jira source produces branch `feature/ABC-123-<desc>`, a comment, and the configured transitions (mocked Jira).
 4. A clarification question raised in PLAN or BUILD shows up in `fab --list` (`awaiting_input`), in the TUI, and in `GET /tasks`.
    It can be answered from any of the three, and the run resumes after a `fab --serve` restart (checkpoint survives).
-5. A verify failure triggers FIX. The third consecutive failure (default config) ends in `failed` and nothing is delivered.
-   `FAB_MAX_FIX_ATTEMPTS=5` changes the cap to 5.
+5. A verify failure triggers FIX. With the default `FAB_MAX_FIX_ATTEMPTS=3`, up to 3 fix attempts are made. If verification
+   still fails after the 3rd fix (the 4th failed verify), the run ends `failed` and nothing is delivered.
+   `FAB_MAX_FIX_ATTEMPTS=5` allows 5 fix attempts.
 6. An out-of-scope fix proposal blocks until permission is granted or denied. A denial ends the run as `failed`.
 7. `fab --list` prints `id | task | status | run id` for all tasks, including completed ones.
 8. An empty `FAB_GOOSE_MODEL` means no model flag or env var is passed to goose. A set value is passed through.

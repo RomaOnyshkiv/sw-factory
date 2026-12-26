@@ -1,0 +1,53 @@
+"""What stage functions receive and return. Kept free of LangGraph types."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Protocol
+
+
+@dataclass(frozen=True)
+class StageContext:
+    task_id: str
+    run_id: str
+    answer: str | None = None
+    """The human's answer to this stage's last clarification, if it is being resumed."""
+    feedback: str | None = None
+    """PLAN only: why the human rejected the previous plan."""
+    fix_attempt: int = 0
+    """FIX only: 1-based attempt number."""
+    verify_report: str | None = None
+    """FIX only: what failed in the last VERIFY."""
+    scope_approved: bool = False
+    """FIX only: the human approved the out-of-scope proposal."""
+
+
+@dataclass(frozen=True)
+class Done:
+    summary: str = ""
+
+
+@dataclass(frozen=True)
+class NeedInput:
+    questions: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class NeedScopeApproval:
+    proposal: str
+
+
+@dataclass(frozen=True)
+class VerifyReport:
+    passed: bool
+    report: str = ""
+
+
+class Stages(Protocol):
+    """Stage implementations plugged into the graph (goose-backed from T9 on)."""
+
+    async def plan(self, ctx: StageContext) -> Done | NeedInput: ...
+    async def build(self, ctx: StageContext) -> Done | NeedInput: ...
+    async def verify(self, ctx: StageContext) -> VerifyReport: ...
+    async def fix(self, ctx: StageContext) -> Done | NeedInput | NeedScopeApproval: ...
+    async def deliver(self, ctx: StageContext) -> Done: ...
