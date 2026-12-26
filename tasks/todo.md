@@ -14,7 +14,7 @@
   - Verify: `uv sync --all-extras && uv run fab --version && uv run ruff check . && uv run mypy src && uv run pytest -q`
   - Deps: none · Files: `pyproject.toml`, `src/fab/__init__.py`, `src/fab/cli/main.py`, `.github/workflows/ci.yml`, `.gitignore`
 
-- [ ] **T2: Config** (S)
+- [x] **T2: Config** (S)
   - Acceptance: `Settings` loads every key in SPEC §4 from `.env` or the environment, with secrets as `SecretStr`; `.env.example` is complete; `fab --config` prints the effective config with secrets masked; invalid values (e.g. `FAB_MAX_FIX_ATTEMPTS=0`) fail with a clear message.
   - Verify: `uv run pytest tests/unit/test_config.py`
   - Deps: T1 · Files: `src/fab/config.py`, `.env.example`, `src/fab/cli/main.py`, `tests/unit/test_config.py`
