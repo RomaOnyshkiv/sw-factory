@@ -220,22 +220,49 @@ class StackProfile(Protocol):
 → verifying → fixing → verifying … → delivering → completed`
 plus the terminal states `failed` and `cancelled`.
 
+Allowed transitions (enforced by the single table in `fab/domain/transitions.py`):
+
+| From | To |
+|---|---|
+| `queued` | `planning` |
+| `planning` | `awaiting_input`, `awaiting_approval` (plan ready) |
+| `awaiting_input` | the stage that asked: `planning`, `building`, `fixing` |
+| `awaiting_approval` | `planning` (plan rejected), `building` (plan approved), `fixing` (scope expansion approved), `verifying` (`hil_flash` answered) |
+| `building` | `awaiting_input`, `verifying` (unit tests green) |
+| `verifying` | `fixing`, `delivering`, `awaiting_approval` (`hil_flash`) |
+| `fixing` | `awaiting_input`, `awaiting_approval` (scope expansion), `verifying` |
+| `delivering` | `completed` |
+| any non-terminal | `failed`, `cancelled` |
+| `failed`, `cancelled` | `queued` (retry, creates a new run) |
+| `completed` | none (final) |
+
+`awaiting_input` is used for clarifications. Every other interaction kind waits in `awaiting_approval`.
+
 ### Data model (MongoDB)
 
 ```text
-tasks:  { _id: "t_7k2m9q", short_name: "ABC-123" | "add csv export reports",
+tasks:  { _id: "t_7k2m9q4a", short_name: "ABC-123" | "add csv export reports",
           source: {type: prompt|file|jira, ref, content_hash}, destination: {type: repo|local, value},
           stack: "rust" | "esp32-idf" | ... (null until detected/chosen), stack_forced: bool,
           owner: "<os user or api key name>", status, current_run_id, branch, pr_url,
           created_at, updated_at }
-runs:   { _id: "r_000123", task_id, attempt_no, fix_attempts, stage_history: [{stage, status, started_at, ended_at}],
-          checks: [{name, kind: build|unit|integration|e2e|static|hil, command, exit_code, duration_s, log_tail}],
+runs:   { _id: "r_x3p0k7ad", task_id, attempt_no (>=1), fix_attempts,
+          stage_history: [{stage: intake|plan|build|verify|fix|deliver, outcome: running|succeeded|failed|cancelled,
+                           started_at, ended_at}],
+          checks: [{name, kind: build|unit|integration|e2e|static|hil, command: [argv...], exit_code, duration_s, log_tail}],
           artifacts: [{name, path, sha256, size}],          # firmware binaries etc.
           workspace_path, goose_sessions: [..], error }
-interactions: { _id, task_id, run_id, kind: clarification|plan_approval|scope_expansion|hil_flash,
-                questions: [..], answer, answered_by, created_at, answered_at }
-events: { _id, task_id, run_id, type, payload, ts }       # audit log + notification source
+interactions: { _id: "i_...", task_id, run_id, kind: clarification|plan_approval|scope_expansion|hil_flash,
+                stage,            # the stage that asked; the answer resumes it
+                questions: [..],  # at least one for clarification
+                context,          # what is being approved: plan summary, fix proposal, flash target
+                answer, answered_by, created_at, answered_at }   # answered once, never empty
+events: { _id: "e_...", task_id, run_id, type, payload, ts }       # audit log + notification source
 ```
+- **IDs** are random: prefix `t_`/`r_`/`i_`/`e_` + 8 chars `[a-z0-9]`. No counters, so creating an id needs no DB round trip.
+- Domain models are immutable. Every change returns a copy, and every timestamp is timezone-aware UTC.
+- `destination.value` is normalised to `https://github.com/<owner>/<repo>` (the `git@github.com:` form is accepted) or an absolute path.
+  `source.ref` for Jira is the normalised key.
 `run id` = one execution of a task. `fab --retry <id>` starts a new run on the same task.
 
 ---
