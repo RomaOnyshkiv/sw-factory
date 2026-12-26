@@ -58,6 +58,9 @@ ENV PATH=/usr/local/bin:/usr/bin:/bin \
     XDG_CACHE_HOME=/cache \
     UV_CACHE_DIR=/cache/uv \
     UV_PYTHON_DOWNLOADS=never \
+    JAVA_HOME=/opt/java/jdk-21 \
+    MAVEN_ARGS="-B -ntp -Dmaven.repo.local=/cache/m2" \
+    GRADLE_USER_HOME=/cache/gradle \
     GOOSE_DISABLE_KEYRING=1 \
     FAB_WORKSPACE_ROOT=/workspaces \
     FAB_GOOSE_BIN=goose

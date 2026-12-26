@@ -182,10 +182,11 @@
 
 Each stack task contains its profile, toolchain installer, `passing`/`failing` sample projects, and stack tests (marker `stack_<id>`, run in the goose image).
 
-- [ ] **T25: java** (M). Maven and Gradle wrappers, JUnit 5, failsafe, spotbugs/checkstyle; JDK 21.
+- [x] **T25: java** (M). Maven and Gradle wrappers, JUnit 5, failsafe, spotbugs/checkstyle; JDK 21.
   - Acceptance: detects `pom.xml` and `build.gradle(.kts)`; the passing samples are green; the failing samples are caught by the right check.
   - Verify: `docker compose run --rm goose pytest tests/stacks -m stack_java`
   - Deps: T22 · Files: `src/fab/stacks/java.py`, `deploy/toolchains/java.sh`, `tests/fixtures/sample_projects/java/*`, `tests/stacks/test_java.py`
+  - Done (2026-12-26): Maven (wins if both) or Gradle, wrapper when executable; checks: build, unit, integration (failsafe `*IT` / `integrationTest` if defined), then the project's own Checkstyle and SpotBugs (a bundled Checkstyle 9.3 cannot parse Java 21, so the project pins versions; goose is told how). Goose image: Temurin 21.0.13.1, Maven 3.9.16, Gradle 9.9.4, all checksum-pinned; caches on `/cache`. `scripts/stack-tests.sh [marker]` runs `tests/stacks` inside the goose image (new `stack-tests` job in images.yml): 12 passed (python + java); each failing sample fails exactly its check (unit, checkstyle, spotbugs, gradle test).
 - [ ] **T26: node** (M). Package manager from the lockfile, jest/vitest, eslint, tsc, audit, optional Playwright.
   - Acceptance: npm, pnpm and yarn are each detected from their lockfile; the passing samples are green; the failing samples are caught by the right check.
   - Verify: `... -m stack_node` · Deps: T22 · Files: `stacks/node.py`, `toolchains/node.sh`, samples, test

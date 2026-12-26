@@ -35,6 +35,7 @@ fab = "fab.cli.main:cli"
 
 [project.entry-points."fab.stacks"]
 python = "fab.stacks.python:PythonProfile"
+java = "fab.stacks.java:JavaProfile"
 
 [dependency-groups]
 dev = [
@@ -87,6 +88,7 @@ markers = [
     "e2e: end-to-end flows",
     "docker: builds the images and runs docker compose (needs FAB_DOCKER_TESTS=1)",
     "stack_python: runs the real python toolchain (uv) on sample projects",
+    "stack_java: runs the real java toolchain (JDK 21, Maven, Gradle) on sample projects",
 ]
 
 [tool.coverage.run]
