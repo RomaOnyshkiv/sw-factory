@@ -1,0 +1,365 @@
+"""Repositories mapping domain models to MongoDB documents.
+
+Rules:
+- Domain ``id`` is stored as ``_id``. Enums and paths are stored as plain strings,
+  datetimes natively.
+- Status changes go only through :meth:`TaskRepo.transition`, a compare-and-set on the expected
+  status that also records a ``status_changed`` event.
+- Writes validate through the domain model first, so a bad value never reaches the database.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import Enum
+from pathlib import PurePath
+from typing import Any
+
+from pydantic import BaseModel
+from pymongo import ASCENDING, DESCENDING, ReturnDocument
+from pymongo.asynchronous.collection import AsyncCollection
+from pymongo.asynchronous.database import AsyncDatabase
+
+from fab.db.mongo import Doc
+from fab.domain.models import (
+    Artifact,
+    Check,
+    Event,
+    Interaction,
+    Run,
+    Stage,
+    StageOutcome,
+    StageRecord,
+    Status,
+    Task,
+    utc_now,
+)
+from fab.domain.transitions import assert_transition
+
+_PROTECTED = frozenset({"id", "_id", "status"})
+
+
+class RepoError(Exception):
+    """Base class for persistence errors."""
+
+
+class NotFound(RepoError, LookupError):
+    def __init__(self, kind: str, id_: str) -> None:
+        super().__init__(f"{kind} {id_} not found")
+
+
+class ConcurrentUpdate(RepoError):
+    """The document changed underneath us (lost a compare-and-set)."""
+
+
+class AlreadyAnswered(ConcurrentUpdate):
+    pass
+
+
+# --- mapping ----------------------------------------------------------------------------------
+
+
+def _bson(value: Any) -> Any:
+    if isinstance(value, BaseModel):
+        return _bson(value.model_dump())
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, PurePath):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _bson(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_bson(v) for v in value]
+    return value
+
+
+def _to_doc(model: BaseModel) -> Doc:
+    doc: Doc = _bson(model)
+    doc["_id"] = doc.pop("id")
+    return doc
+
+
+def _from_doc[M: BaseModel](cls: type[M], doc: Doc) -> M:
+    data = {k: v for k, v in doc.items() if k not in {"_id", "open_task_id"}}
+    return cls.model_validate({"id": doc["_id"], **data})
+
+
+def _validated_set[M: BaseModel](cls: type[M], current: M, fields: dict[str, Any]) -> Doc:
+    """Validate ``fields`` merged into ``current``; return the ``$set`` payload."""
+    merged = cls.model_validate({**current.model_dump(), **fields})
+    return {name: _bson(getattr(merged, name)) for name in fields}
+
+
+class _Repo:
+    collection_name: str
+
+    def __init__(self, db: AsyncDatabase[Doc]) -> None:
+        self.db = db
+        self.col: AsyncCollection[Doc] = db[self.collection_name]
+
+    async def _exists(self, id_: str) -> bool:
+        return await self.col.count_documents({"_id": id_}, limit=1) > 0
+
+
+# --- events -----------------------------------------------------------------------------------
+
+
+class EventRepo(_Repo):
+    collection_name = "events"
+
+    async def insert(self, event: Event) -> None:
+        await self.col.insert_one(_to_doc(event))
+
+    async def list_for_task(self, task_id: str, *, since: datetime | None = None) -> list[Event]:
+        query: Doc = {"task_id": task_id}
+        if since is not None:
+            query["ts"] = {"$gt": since}
+        cursor = self.col.find(query).sort([("ts", ASCENDING), ("_id", ASCENDING)])
+        return [_from_doc(Event, d) async for d in cursor]
+
+
+# --- tasks ------------------------------------------------------------------------------------
+
+
+class TaskRepo(_Repo):
+    collection_name = "tasks"
+
+    def __init__(self, db: AsyncDatabase[Doc]) -> None:
+        super().__init__(db)
+        self.events = EventRepo(db)
+
+    async def insert(self, task: Task) -> None:
+        await self.col.insert_one(_to_doc(task))
+
+    async def get(self, task_id: str) -> Task:
+        doc = await self.col.find_one({"_id": task_id})
+        if doc is None:
+            raise NotFound("task", task_id)
+        return _from_doc(Task, doc)
+
+    async def list(self, *, status: Status | None = None, limit: int = 100) -> list[Task]:
+        query: Doc = {} if status is None else {"status": status.value}
+        cursor = (
+            self.col.find(query)
+            .sort([("created_at", DESCENDING), ("_id", DESCENDING)])
+            .limit(limit)
+        )
+        return [_from_doc(Task, d) async for d in cursor]
+
+    async def transition(
+        self,
+        task_id: str,
+        expected: Status,
+        new: Status,
+        *,
+        now: datetime | None = None,
+        run_id: str | None = None,
+        **fields: Any,
+    ) -> Task:
+        """Atomically move ``expected -> new`` (optionally setting ``fields``) and log an event."""
+        if _PROTECTED & fields.keys():
+            raise ValueError("status and id cannot be set as extra fields")
+        assert_transition(expected, new)
+        ts = now or utc_now()
+        update: Doc = {"status": new.value, "updated_at": ts}
+        if fields:
+            update |= _validated_set(Task, await self.get(task_id), fields)
+        doc = await self.col.find_one_and_update(
+            {"_id": task_id, "status": expected.value},
+            {"$set": update},
+            return_document=ReturnDocument.AFTER,
+        )
+        if doc is None:
+            current = await self.col.find_one({"_id": task_id}, {"status": 1})
+            if current is None:
+                raise NotFound("task", task_id)
+            raise ConcurrentUpdate(
+                f"task {task_id} is {current['status']}, expected {expected.value}"
+            )
+        await self.events.insert(
+            Event.new(
+                task_id=task_id,
+                run_id=run_id,
+                type="status_changed",
+                payload={"from": expected.value, "to": new.value},
+                now=ts,
+            )
+        )
+        return _from_doc(Task, doc)
+
+    async def update(self, task_id: str, *, now: datetime | None = None, **fields: Any) -> Task:
+        """Set non-status fields (branch, pr_url, stack, current_run_id, ...)."""
+        if _PROTECTED & fields.keys():
+            raise ValueError("use transition() to change status; id is immutable")
+        update = _validated_set(Task, await self.get(task_id), fields)
+        update["updated_at"] = now or utc_now()
+        doc = await self.col.find_one_and_update(
+            {"_id": task_id}, {"$set": update}, return_document=ReturnDocument.AFTER
+        )
+        if doc is None:  # deleted between get() and update
+            raise NotFound("task", task_id)
+        return _from_doc(Task, doc)
+
+
+# --- runs -------------------------------------------------------------------------------------
+
+
+class RunRepo(_Repo):
+    collection_name = "runs"
+
+    async def insert(self, run: Run) -> None:
+        await self.col.insert_one(_to_doc(run))
+
+    async def get(self, run_id: str) -> Run:
+        doc = await self.col.find_one({"_id": run_id})
+        if doc is None:
+            raise NotFound("run", run_id)
+        return _from_doc(Run, doc)
+
+    async def list_for_task(self, task_id: str) -> list[Run]:
+        cursor = self.col.find({"task_id": task_id}).sort("attempt_no", ASCENDING)
+        return [_from_doc(Run, d) async for d in cursor]
+
+    async def _push(self, run_id: str, field: str, item: BaseModel) -> None:
+        result = await self.col.update_one({"_id": run_id}, {"$push": {field: _bson(item)}})
+        if result.matched_count == 0:
+            raise NotFound("run", run_id)
+
+    async def add_check(self, run_id: str, check: Check) -> None:
+        await self._push(run_id, "checks", check)
+
+    async def add_artifact(self, run_id: str, artifact: Artifact) -> None:
+        await self._push(run_id, "artifacts", artifact)
+
+    async def start_stage(self, run_id: str, stage: Stage, *, now: datetime | None = None) -> None:
+        record = StageRecord(stage=stage, started_at=now or utc_now())
+        result = await self.col.update_one(
+            {
+                "_id": run_id,
+                "stage_history": {"$not": {"$elemMatch": {"outcome": StageOutcome.RUNNING.value}}},
+            },
+            {"$push": {"stage_history": _bson(record)}},
+        )
+        if result.matched_count == 0:
+            if not await self._exists(run_id):
+                raise NotFound("run", run_id)
+            raise ConcurrentUpdate(f"run {run_id} already has an open stage")
+
+    async def end_stage(
+        self, run_id: str, stage: Stage, outcome: StageOutcome, *, now: datetime | None = None
+    ) -> None:
+        if outcome is StageOutcome.RUNNING:
+            raise ValueError("cannot end a stage with outcome 'running'")
+        result = await self.col.update_one(
+            {
+                "_id": run_id,
+                "stage_history": {
+                    "$elemMatch": {"stage": stage.value, "outcome": StageOutcome.RUNNING.value}
+                },
+            },
+            {
+                "$set": {
+                    "stage_history.$.outcome": outcome.value,
+                    "stage_history.$.ended_at": now or utc_now(),
+                }
+            },
+        )
+        if result.matched_count == 0:
+            if not await self._exists(run_id):
+                raise NotFound("run", run_id)
+            raise ConcurrentUpdate(f"run {run_id} has no open {stage.value} stage")
+
+    async def increment_fix_attempts(self, run_id: str) -> int:
+        doc = await self.col.find_one_and_update(
+            {"_id": run_id},
+            {"$inc": {"fix_attempts": 1}},
+            projection={"fix_attempts": 1},
+            return_document=ReturnDocument.AFTER,
+        )
+        if doc is None:
+            raise NotFound("run", run_id)
+        return int(doc["fix_attempts"])
+
+    async def update(self, run_id: str, **fields: Any) -> Run:
+        if {"id", "_id"} & fields.keys():
+            raise ValueError("id is immutable")
+        update = _validated_set(Run, await self.get(run_id), fields)
+        doc = await self.col.find_one_and_update(
+            {"_id": run_id}, {"$set": update}, return_document=ReturnDocument.AFTER
+        )
+        if doc is None:
+            raise NotFound("run", run_id)
+        return _from_doc(Run, doc)
+
+
+# --- interactions -----------------------------------------------------------------------------
+
+
+class InteractionRepo(_Repo):
+    collection_name = "interactions"
+
+    def __init__(self, db: AsyncDatabase[Doc]) -> None:
+        super().__init__(db)
+        self.events = EventRepo(db)
+
+    async def insert(self, interaction: Interaction) -> None:
+        doc = _to_doc(interaction)
+        if interaction.is_open:
+            doc["open_task_id"] = interaction.task_id
+        await self.col.insert_one(doc)
+
+    async def get(self, interaction_id: str) -> Interaction:
+        doc = await self.col.find_one({"_id": interaction_id})
+        if doc is None:
+            raise NotFound("interaction", interaction_id)
+        return _from_doc(Interaction, doc)
+
+    async def open_for_task(self, task_id: str) -> Interaction | None:
+        doc = await self.col.find_one({"open_task_id": task_id})
+        return None if doc is None else _from_doc(Interaction, doc)
+
+    async def answer(
+        self, interaction_id: str, answer: str, *, by: str, now: datetime | None = None
+    ) -> Interaction:
+        """Record the human's answer exactly once (compare-and-set on ``answered_at``)."""
+        current = await self.get(interaction_id)
+        if not current.is_open:
+            raise AlreadyAnswered(f"interaction {interaction_id} already answered")
+        done = current.answered(answer, by=by, now=now)
+        doc = await self.col.find_one_and_update(
+            {"_id": interaction_id, "answered_at": None},
+            {
+                "$set": {
+                    "answer": done.answer,
+                    "answered_by": done.answered_by,
+                    "answered_at": done.answered_at,
+                },
+                "$unset": {"open_task_id": ""},
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if doc is None:
+            raise AlreadyAnswered(f"interaction {interaction_id} already answered")
+        await self.events.insert(
+            Event.new(
+                task_id=done.task_id,
+                run_id=done.run_id,
+                type="interaction_answered",
+                payload={"interaction_id": done.id, "kind": done.kind.value, "by": by},
+                now=done.answered_at,
+            )
+        )
+        return _from_doc(Interaction, doc)
+
+
+# --- facade -----------------------------------------------------------------------------------
+
+
+class Repos:
+    """All repositories over one database."""
+
+    def __init__(self, db: AsyncDatabase[Doc]) -> None:
+        self.tasks = TaskRepo(db)
+        self.runs = RunRepo(db)
+        self.interactions = InteractionRepo(db)
+        self.events = EventRepo(db)
