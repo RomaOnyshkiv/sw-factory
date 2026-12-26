@@ -9,7 +9,7 @@
 
 ## Phase 1: Foundation
 
-- [ ] **T1: Project scaffold** (S)
+- [x] **T1: Project scaffold** (S)
   - Acceptance: `pyproject.toml` (hatchling, deps from SPEC §2, `fab` console script); ruff, mypy, pytest config; `fab --version` prints the version; GitHub Actions workflow running lint, type check and unit tests on 3.12 and 3.14.
   - Verify: `uv sync --all-extras && uv run fab --version && uv run ruff check . && uv run mypy src && uv run pytest -q`
   - Deps: none · Files: `pyproject.toml`, `src/fab/__init__.py`, `src/fab/cli/main.py`, `.github/workflows/ci.yml`, `.gitignore`
