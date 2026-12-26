@@ -262,7 +262,19 @@ async def test_clone_then_push_a_feature_branch_without_force(remote: Path, tmp_
     await p.push_branch(REPO, work, "feature/x")
     assert "new.py" in files_in(remote, "feature/x")
 
-    git(work, "commit", "-q", "--amend", "-m", "rewritten")  # diverges from the pushed branch
+    # diverges from the pushed branch (CI runners have no git identity: give one)
+    git(
+        work,
+        "-c",
+        "user.name=Dev",
+        "-c",
+        "user.email=dev@example.com",
+        "commit",
+        "-q",
+        "--amend",
+        "-m",
+        "rewritten",
+    )
     with pytest.raises(ProviderError, match="cannot push feature/x"):
         await p.push_branch(REPO, work, "feature/x")
     assert git(remote, "log", "-1", "--format=%s", "feature/x") == "add new"
