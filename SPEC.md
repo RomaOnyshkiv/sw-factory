@@ -330,6 +330,18 @@ JIRA_STATUS_IN_PROGRESS=In Progress
 JIRA_STATUS_IN_REVIEW=In Review
 ```
 
+**Config rules**
+- **Where it's read from** (later wins): `~/.fab/.env` → `./.env` → process environment.
+  `FAB_ENV_FILE=<path>` uses only that file. Empty values mean "use the default". `FAB_GOOSE_BIN` (default `goose`)
+  picks the goose binary in local mode (tests point it at the fake goose).
+- **Validation** names the offending variable. Invalid config makes the CLI exit with **78** (`EX_CONFIG`); usage errors exit with 2.
+  - Ranges: `FAB_MAX_FIX_ATTEMPTS` 1–20, `FAB_MAX_CONCURRENT_RUNS` 1–16, `FAB_STAGE_TIMEOUT_MIN` 1–1440, `FAB_API_PORT` 1–65535.
+  - `FAB_ESP32_TARGET` must match `esp32*`. Stack ids are `[a-z0-9-]`. URLs must be http(s), and the Mongo URI must be `mongodb://` or `mongodb+srv://`.
+  - `FAB_HIL_ENABLED=true` needs `FAB_HIL_PORT`. The Jira URL, email and token are set together or not at all.
+  - The placeholder API key `change-me` is allowed only in `local` mode. It is rejected in `docker`/`k8s`.
+- **Secrets** (API keys, the Mongo password, `FAB_WEBHOOK_URL`, which can carry a token in its path, the GitHub and Jira tokens)
+  are `SecretStr` and masked in `fab --config`, reprs and logs.
+
 ---
 
 ## 5. Project Structure
