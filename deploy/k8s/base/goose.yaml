@@ -1,0 +1,73 @@
+# goose + goose_runner + the toolchains. Its Secret (fab-goose) holds only the runner token and
+# goose's provider settings: never GITHUB_TOKEN or the Jira token.
+apiVersion: v1
+kind: Service
+metadata:
+  name: goose
+spec:
+  selector:
+    app: goose
+  ports:
+    - name: runner
+      port: 8421
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: goose
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: goose
+  template:
+    metadata:
+      labels:
+        app: goose
+    spec:
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: goose
+          image: fab-goose:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8421
+          envFrom:
+            - secretRef:
+                name: fab-goose
+          env:
+            - name: FAB_WORKSPACE_ROOT
+              value: /workspaces
+          volumeMounts:
+            - name: workspaces
+              mountPath: /workspaces
+            - name: cache
+              mountPath: /cache
+            - name: home
+              mountPath: /home/fab
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8421
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8421
+            periodSeconds: 20
+            failureThreshold: 6
+      # `fab --deploy k8s` adds your FAB_PROJECTS_DIR (hostPath, mounted at the same path)
+      volumes:
+        - name: workspaces
+          persistentVolumeClaim:
+            claimName: workspaces
+        - name: cache
+          persistentVolumeClaim:
+            claimName: goose-cache
+        - name: home
+          persistentVolumeClaim:
+            claimName: goose-home

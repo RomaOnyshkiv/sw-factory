@@ -2,23 +2,33 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from click.testing import CliRunner
 from pydantic import SecretStr
 
 from fab.cli.main import EXIT_CONFIG, cli
 from fab.config import Mode, Settings
 from fab.deploy import (
+    FABRIC_VARS,
+    GOOSE_VARS,
     DeployError,
+    K8s,
     compose_command,
     compose_env,
+    config_hash,
     container_settings,
     deploy,
+    env_values,
+    find_checkout,
     find_compose,
+    overlay,
+    secrets_manifest,
 )
 
 KEYS = {"ci": SecretStr("a-real-key-123")}
@@ -30,8 +40,8 @@ class Recorder:
         self.code = code
         self.calls: list[tuple[list[str], dict[str, str]]] = []
 
-    def __call__(self, cmd: list[str], *, env: dict[str, str], check: bool) -> Any:
-        self.calls.append((cmd, env))
+    def __call__(self, cmd: list[str], *, check: bool, **kw: Any) -> Any:
+        self.calls.append((cmd, kw.get("env") or {}))
         return subprocess.CompletedProcess(cmd, self.code)
 
 
@@ -126,11 +136,13 @@ def test_projects_dir_defaults_under_home(tmp_path: Path) -> None:
 
 
 def test_targets(ready: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
-    with pytest.raises(DeployError, match="not available yet"):
-        deploy(ready, "k8s", run=Recorder())
+    with pytest.raises(DeployError, match="unknown deploy target"):
+        deploy(ready, "nomad", run=Recorder())
     monkeypatch.setattr("fab.deploy.shutil.which", lambda name: None)
     with pytest.raises(DeployError, match="docker is not installed"):
         deploy(ready, "docker", run=Recorder())
+    with pytest.raises(DeployError, match="is not installed"):
+        deploy(ready, "k8s", run=Recorder())
 
 
 def test_compose_command_takes_override_files(tmp_path: Path) -> None:
@@ -161,3 +173,177 @@ def test_cli_flags(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr("fab.deploy.deploy", broken)
     result = runner.invoke(cli, ["--deploy", "docker"])
     assert result.exit_code == EXIT_CONFIG and "settings are not ready" in result.output
+
+
+# --- k8s ---------------------------------------------------------------------------------------
+
+
+def test_compose_and_k8s_give_each_container_the_same_variables() -> None:
+    compose = yaml.safe_load(find_compose().read_text())
+    for service, names in (("fabric", FABRIC_VARS), ("goose", GOOSE_VARS)):
+        environment = compose["services"][service]["environment"]
+        from_env = {k for k, v in environment.items() if str(v).startswith("${" + k)}
+        from_env -= {"FAB_PROJECTS_DIR"}  # fab --deploy sets it
+        assert from_env == set(names), service
+    assert not {"GITHUB_TOKEN", "JIRA_API_TOKEN", "JIRA_EMAIL"} & set(GOOSE_VARS)
+
+
+def test_secrets_split_by_container_and_stay_off_the_command_line(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "GITHUB_TOKEN=ghp_file\nFAB_RUNNER_TOKEN=from-file-0123456789\nANTHROPIC_API_KEY=sk-a\n"
+        "GOOSE_MODEL=\nJIRA_API_TOKEN=jira  # inline comment\n"
+    )
+    values = env_values(
+        [env_file, tmp_path / "missing.env"], {"FAB_RUNNER_TOKEN": "from-env-01234567"}
+    )
+    assert values["FAB_RUNNER_TOKEN"] == "from-env-01234567"  # the process environment wins
+    assert "GOOSE_MODEL" not in values  # empty means unset
+    assert values["JIRA_API_TOKEN"] == "jira"
+    manifest = secrets_manifest(values, {"FAB_GOOSE_BIN": "/x/goose"})
+    namespace, fabric, goose = manifest["items"]
+    assert namespace["kind"] == "Namespace"
+    assert set(fabric["data"]) == {"GITHUB_TOKEN", "FAB_RUNNER_TOKEN", "JIRA_API_TOKEN"}
+    assert set(goose["data"]) == {"FAB_RUNNER_TOKEN", "ANTHROPIC_API_KEY", "FAB_GOOSE_BIN"}
+    assert config_hash(fabric) != config_hash(goose)
+    assert config_hash(fabric) == config_hash(secrets_manifest(values, {})["items"][1])
+
+
+def test_overlay_adds_projects_user_and_stamps(tmp_path: Path) -> None:
+    base = find_checkout() / "deploy" / "k8s" / "base"
+    k = overlay(
+        base, tmp_path, projects=Path("/Users/me/p"), uid=501, gid=20,
+        image_ids={"fabric": "sha256:f", "goose": "sha256:g"},
+        config_hashes={"fabric": "cf", "goose": "cg"}, mongo_image="mongo:4.4.18",
+    )  # fmt: skip
+    assert (tmp_path / k["resources"][0]).resolve() == base.resolve()
+    assert k["images"] == [{"name": "mongo", "newName": "mongo", "newTag": "4.4.18"}]
+    fabric, goose = (json.loads(p["patch"]) for p in k["patches"])
+    spec = fabric["spec"]["template"]["spec"]
+    assert spec["securityContext"] == {"runAsUser": 501, "runAsGroup": 20}
+    assert spec["volumes"][0]["hostPath"] == {"path": "/Users/me/p", "type": "Directory"}
+    assert spec["containers"][0]["env"] == [{"name": "FAB_PROJECTS_DIR", "value": "/Users/me/p"}]
+    assert "env" not in goose["spec"]["template"]["spec"]["containers"][0]
+    assert goose["spec"]["template"]["metadata"]["annotations"] == {
+        "fab.dev/image-id": "sha256:g", "fab.dev/config-hash": "cg",
+    }  # fmt: skip
+
+
+class ClusterFake:
+    """docker, k3d and kubectl as the deploy sees them."""
+
+    def __init__(self, clusters: list[dict[str, Any]]) -> None:
+        self.clusters = clusters
+        self.calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def __call__(self, cmd: list[str], *, check: bool, **kw: Any) -> Any:
+        self.calls.append((cmd, kw))
+        tool, args = Path(cmd[0]).name, cmd[1:]
+        out = ""
+        if tool == "k3d" and args[:2] == ["cluster", "list"]:
+            out = json.dumps(self.clusters)
+        elif tool == "docker" and args[:2] == ["image", "inspect"]:
+            out = f"sha256:{args[-1]}\n"
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    def commands(self) -> list[str]:
+        return [" ".join([Path(c[0]).name, *c[1:4]]) for c, _ in self.calls]
+
+
+def make_k8s(ready: Settings, tmp_path: Path, fake: ClusterFake) -> K8s:
+    return K8s(
+        ready, [], fake, lambda _: None, checkout=find_checkout(),
+        environ={"FAB_RUNNER_TOKEN": "env-token-0123456789", "GITHUB_TOKEN": "ghp_x"},
+        state_dir=tmp_path / "state", probe=lambda url: True,
+    )  # fmt: skip
+
+
+def test_k8s_first_deploy_creates_the_cluster(ready: Settings, tmp_path: Path) -> None:
+    fake = ClusterFake([])
+    assert make_k8s(ready, tmp_path, fake).go(down=False) == 0
+    assert fake.commands() == [
+        "k3d cluster list -o",
+        "docker compose -f " + str(find_compose()),
+        "k3d cluster create --config",
+        "k3d image import -c",
+        "docker image inspect --format",
+        "docker image inspect --format",
+        "kubectl --context k3d-fab apply",
+        "kubectl --context k3d-fab apply",
+        "kubectl --context k3d-fab -n",
+        "kubectl --context k3d-fab -n",
+        "kubectl --context k3d-fab -n",
+    ]
+    create = next(kw for c, kw in fake.calls if c[1:3] == ["cluster", "create"])
+    assert create["env"]["FAB_K3D_CLUSTER"] == "fab" and create["env"]["FAB_API_PORT"] == "8420"
+    secrets_call = next(kw for c, kw in fake.calls if c[-3:] == ["apply", "-f", "-"])
+    assert "ghp_x" not in " ".join(c for cmd, _ in fake.calls for c in cmd)  # stdin only
+    assert json.loads(secrets_call["input"])["kind"] == "List"
+    for cmd, _ in fake.calls:
+        if Path(cmd[0]).name == "kubectl":
+            assert cmd[1:3] == ["--context", "k3d-fab"]  # never your current context
+    written = (tmp_path / "state" / "kustomization.yaml").read_text()
+    assert "sha256:fab-fabric:local" in written and str(tmp_path / "projects") in written
+
+
+def test_k8s_running_cluster_is_reused_and_stopped_one_started(
+    ready: Settings, tmp_path: Path
+) -> None:
+    running = ClusterFake([{"name": "fab", "serversRunning": 1}])
+    make_k8s(ready, tmp_path, running).go(down=False)
+    assert not any("create" in c or "start" in c for c in running.commands())
+    stopped = ClusterFake([{"name": "fab", "serversRunning": 0}])
+    make_k8s(ready, tmp_path, stopped).go(down=False)
+    assert "k3d cluster start fab" in stopped.commands()
+
+
+def test_k8s_down_stops_and_never_deletes(ready: Settings, tmp_path: Path) -> None:
+    fake = ClusterFake([{"name": "fab", "serversRunning": 1}])
+    assert make_k8s(ready, tmp_path, fake).go(down=True) == 0
+    assert fake.commands()[-1] == "k3d cluster stop fab"
+    assert not any("delete" in c for c in fake.commands())
+    absent = ClusterFake([])
+    assert make_k8s(ready, tmp_path, absent).go(down=True) == 0
+    assert absent.commands() == ["k3d cluster list -o"]
+
+
+def test_k8s_failures_name_the_command(ready: Settings, tmp_path: Path) -> None:
+    class Failing(ClusterFake):
+        def __call__(self, cmd: list[str], *, check: bool, **kw: Any) -> Any:
+            done = super().__call__(cmd, check=check, **kw)
+            if cmd[1:3] == ["image", "import"]:
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="x\nno space left")
+            return done
+
+    with pytest.raises(DeployError, match="`k3d image import` failed: no space left"):
+        make_k8s(ready, tmp_path, Failing([])).go(down=False)
+
+
+def test_k8s_waits_until_the_published_port_answers(ready: Settings, tmp_path: Path) -> None:
+    answers = iter([False, False, True])
+    seen: list[str] = []
+
+    def probe(url: str) -> bool:
+        seen.append(url)
+        return next(answers)
+
+    k8s = K8s(
+        ready, [], ClusterFake([{"name": "fab", "serversRunning": 1}]), lambda _: None,
+        checkout=find_checkout(), environ={}, state_dir=tmp_path / "s", probe=probe,
+        sleep=lambda _: None,
+    )  # fmt: skip
+    assert k8s.go(down=False) == 0
+    assert seen == ["http://127.0.0.1:8420/readyz"] * 3
+
+
+def test_k8s_gives_up_when_the_port_never_answers(
+    ready: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("fab.deploy.PUBLISH_TIMEOUT_S", -1)
+    k8s = K8s(
+        ready, [], ClusterFake([{"name": "fab", "serversRunning": 1}]), lambda _: None,
+        checkout=find_checkout(), environ={}, state_dir=tmp_path / "s", probe=lambda url: False,
+        sleep=lambda _: None,
+    )  # fmt: skip
+    with pytest.raises(DeployError, match="does not answer"):
+        k8s.go(down=False)

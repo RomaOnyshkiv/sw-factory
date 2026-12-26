@@ -1,0 +1,25 @@
+# k3d cluster for `fab --deploy k8s` (SPEC US-8). fab fills the ${...} values from your settings:
+# FAB_K3D_CLUSTER (default fab), FAB_API_PORT, FAB_PUBLISH_ADDR and FAB_PROJECTS_DIR. The projects
+# directory is mounted into the node at its own host path; changing it means recreating the cluster.
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: ${FAB_K3D_CLUSTER}
+servers: 1
+agents: 0
+ports:
+  - port: ${FAB_PUBLISH_ADDR}:${FAB_API_PORT}:8420
+    nodeFilters: [loadbalancer]
+volumes:
+  - volume: ${FAB_PROJECTS_DIR}:${FAB_PROJECTS_DIR}
+    nodeFilters: [server:0]
+options:
+  k3d:
+    wait: true
+  k3s:
+    extraArgs:
+      - arg: --disable=traefik
+        nodeFilters: [server:*]
+  kubeconfig:
+    updateDefaultKubeconfig: true
+    switchCurrentContext: false

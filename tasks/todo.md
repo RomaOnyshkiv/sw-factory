@@ -162,10 +162,11 @@
   - Deps: T21 · Files: `deploy/docker/*`, `deploy/toolchains/python.sh`, `src/fab/deploy.py`
   - Done (2026-12-26): `tests/e2e/test_docker_smoke.py` (run with `FAB_DOCKER_TESTS=1`; CI job comes with T24) builds the images and runs a whole task through fabric, goose and mongo: fake goose, real python checks in the goose container, local delivery into `FAB_PROJECTS_DIR`. Checked by hand with the real `.env` (runner token from the environment): stack healthy, `/readyz` 200, 503 with goose stopped, `--doctor` from the goose container, no GitHub/Jira variables in the goose container, `--down` keeps volumes. Added `FAB_PROJECTS_DIR` (local destinations in docker/k8s must be inside it) and the runner check in `/readyz`; `GET /stacks` asks the goose container. On the Pi: Raspberry Pi 4 needs `FAB_MONGO_IMAGE=mongo:4.4.18`.
 
-- [ ] **T23: k3d manifests + `fab --deploy k8s`** (M)
+- [x] **T23: k3d manifests + `fab --deploy k8s`** (M)
   - Acceptance: kustomize base with fabric and goose Deployments (1 pod each), a mongo StatefulSet, a workspace PVC, a Secret from `.env`, and Services; a k3d cluster config imports the local images; `fab --deploy k8s [--down]`; `/readyz` OK (SC-10).
   - Verify: `uv run fab --deploy k8s && kubectl -n fab get pods && curl -fsS localhost:8420/readyz`
   - Deps: T22 · Files: `deploy/k8s/base/*`, `deploy/k3d/cluster.yaml`, `src/fab/deploy.py`
+  - Done (2026-12-26): `tests/e2e/test_k8s_smoke.py` (run with `FAB_K8S_TESTS=1`) creates its own k3d cluster, runs the same whole task as the docker smoke test, checks the goose Secret has no GitHub token, then `--down` + deploy again and the task is still there; the cluster is deleted after. Checked by hand on a throwaway cluster with the real `.env`: healthy in ~50 s, `/readyz` 200, goose pod has only `FAB_RUNNER_TOKEN`, an unchanged redeploy keeps the pods and a settings change replaces them. Found and fixed: image ids changed on every build (provenance attestation), and the published port answers a few seconds after the rollout (deploy now waits for `/readyz` on it).
 
 - [ ] **T24: Multi-arch build in CI (GitHub Actions + Jenkins)** (S)
   - Acceptance: GitHub Actions builds `linux/arm64` and `linux/amd64` images with buildx and QEMU, and pushes them to GHCR on tags; the Jenkinsfile gets an image stage that builds the arm64 images natively on the Pi for every branch (pushed only from `main` and tags); compose and k8s refer to the GHCR images, with local images as a fallback.

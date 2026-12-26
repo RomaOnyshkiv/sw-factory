@@ -1,0 +1,15 @@
+# fab on Kubernetes (k3d): fabric and goose Deployments (one pod each), a mongo StatefulSet, the
+# shared workspace PVC and Services. `fab --deploy k8s` applies this through an overlay that adds
+# your projects directory, user id and image versions, and creates the Secrets from your .env.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: fab
+resources:
+  - namespace.yaml
+  - storage.yaml
+  - mongo.yaml
+  - goose.yaml
+  - fabric.yaml
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: fab

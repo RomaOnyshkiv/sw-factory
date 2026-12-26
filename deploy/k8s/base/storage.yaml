@@ -1,0 +1,31 @@
+# Workspaces are shared by the fabric and goose pods at /workspaces. ReadWriteOnce is enough:
+# the k3d cluster has one node, and both pods run on it.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: workspaces
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: goose-cache
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: goose-home
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
