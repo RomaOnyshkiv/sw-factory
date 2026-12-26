@@ -24,7 +24,7 @@
   - Verify: `uv run pytest tests/unit/test_models.py tests/unit/test_naming.py tests/unit/test_transitions.py` (100 % branch coverage on transitions)
   - Deps: T1 · Files: `src/fab/domain/models.py`, `src/fab/domain/naming.py`, `src/fab/domain/transitions.py`, tests
 
-- [ ] **T4: Mongo repositories** (M)
+- [x] **T4: Mongo repositories** (M)
   - Acceptance: `TaskRepo`, `RunRepo`, `InteractionRepo`, `EventRepo` on PyMongo async, with indexes (status, created_at); a status update is atomic (compare-and-set on the old status), and every transition writes an event.
   - Verify: `uv run pytest tests/integration/test_repos.py` (testcontainers Mongo)
   - Deps: T2, T3 · Files: `src/fab/db/mongo.py`, `src/fab/db/repos.py`, `tests/integration/conftest.py`, `tests/integration/test_repos.py`

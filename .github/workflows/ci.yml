@@ -45,3 +45,18 @@ jobs:
         with:
           name: junit-${{ matrix.python }}
           path: junit-*.xml
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run pytest tests/integration -q --junitxml=junit-integration.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-integration
+          path: junit-integration.xml

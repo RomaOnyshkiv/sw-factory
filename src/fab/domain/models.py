@@ -71,7 +71,9 @@ def new_id(prefix: str) -> str:
 
 
 def utc_now() -> datetime:
-    return datetime.now(UTC)
+    """Current UTC time truncated to milliseconds, the precision MongoDB stores."""
+    now = datetime.now(UTC)
+    return now.replace(microsecond=now.microsecond // 1000 * 1000)
 
 
 class _Model(BaseModel):

@@ -295,3 +295,12 @@ def test_non_string_ref_rejected(model: type[Source] | type[Destination]) -> Non
 
     with pytest.raises(ValidationError):
         model.model_validate({"type": kind, field: 123})
+
+
+def test_utc_now_is_aware_and_millisecond_precise() -> None:
+    from fab.domain.models import utc_now
+
+    now = utc_now()
+
+    assert now.tzinfo is UTC
+    assert now.microsecond % 1000 == 0
