@@ -111,7 +111,7 @@
   - Verify: `uv run pytest tests/integration/test_logs_artifacts.py`
   - Deps: T14 · Files: `src/fab/api/routes/logs.py`, `src/fab/logging.py`, tests
 
-- [ ] **T16: API client + `fab` CLI** (M)
+- [x] **T16: API client + `fab` CLI** (M)
   - Acceptance: every flag in SPEC §4 works; exactly one action per call (otherwise exit code 2); the OS user is sent as the owner; `--list` prints `id | task | status | run id`; in local mode the CLI starts the server if `/healthz` doesn't answer; the exit codes are documented.
   - Verify: `uv run pytest tests/unit/test_cli.py tests/e2e/test_cli_flow.py`
   - Deps: T14 · Files: `src/fab/client.py`, `src/fab/cli/main.py`, `src/fab/cli/render.py`, tests

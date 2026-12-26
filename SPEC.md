@@ -328,6 +328,23 @@ fab --version
 ```
 Exactly one action flag is allowed per call. Combining actions is a usage error (exit code 2).
 
+- **Flags:** a flag that doesn't fit the action (`--follow` without `--logs`, `--dest` without a submit, answer text without `--answer`) is also a usage error. A submit needs exactly one of `--repo` / `--dest`; a relative `--dest` is resolved on the client. `--file` is uploaded, so the server never reads client paths. `--answer ID` takes the answer as the remaining words or from `--answer-file`. `--list` also takes `--status` and `--limit`. `--logs` takes `--tail N` (default 200).
+- **Identity:** the CLI sends `FAB_API_KEY` (default: the first key in `FAB_API_KEYS`) to `FAB_API_URL` (default `http://FAB_API_HOST:FAB_API_PORT`, with a bind-all host replaced by 127.0.0.1). It records the OS user (`getpass.getuser()`, reduced to safe characters) in `X-Fab-User`.
+- **Auto-start:** in local mode, with no `FAB_API_URL` set, a command that needs the server and finds `/healthz` silent starts `python -m fab --serve` in the background (its own session, log `~/.fab/serve.log`). It waits up to 30 s for `/healthz`. If the server exits early, the error shows the tail of that log.
+- **`--stacks` / `--doctor`** need no server in local mode: they look at this machine. In docker/k8s modes they ask `GET /stacks`, because the checks run on the server. `--doctor` exits 1 if any stack is missing tools.
+- **`--serve`:** the API and the worker in one process. It refuses a non-loopback `FAB_API_HOST` while a key is still the placeholder. fab handles SIGINT/SIGTERM itself rather than letting uvicorn re-raise them: it stops serving and claiming work, gives running runs 10 s, then aborts them. A second signal aborts at once. An aborted run is killed (goose and checks included) and ends `failed` with "fab was stopped while the task was <status>; retry the task". Tasks waiting for a human are untouched. Startup failures (Mongo unreachable, port in use, a mode without its executor) are reported and exit 3.
+- **Exit codes:**
+
+  | Code | Meaning |
+  |---|---|
+  | 0 | Success; for `--logs --follow`, the run completed |
+  | 1 | The fabric refused the request (unknown task, wrong state, invalid input), a followed run ended failed or cancelled, or `--doctor` found missing tools |
+  | 2 | Usage error |
+  | 3 | No server answers, or none could be started |
+  | 4 | Server error (HTTP 5xx) |
+  | 78 | Invalid configuration |
+  | 130 | Interrupted |
+
 ### REST API (`/api/v1`, header `Authorization: Bearer <FAB_API_KEY>`)
 ```
 POST   /tasks                      {source:{type,value}, destination:{type,value}, stack?}  → 201 task
@@ -367,6 +384,8 @@ FAB_MODE=local                     # local | docker | k8s
 FAB_API_HOST=127.0.0.1
 FAB_API_PORT=8420
 FAB_API_KEYS=default:change-me
+FAB_API_KEY=                       # key the CLI/TUI sends; empty → first of FAB_API_KEYS
+FAB_API_URL=                       # server the CLI/TUI uses; empty → http://FAB_API_HOST:FAB_API_PORT
 FAB_MONGO_URI=mongodb://localhost:27017/fab
 FAB_WORKSPACE_ROOT=~/.fab/workspaces
 FAB_MAX_FIX_ATTEMPTS=3
