@@ -156,10 +156,11 @@
   - Deps: T5, T7 · Files: `src/goose_runner/app.py` (in `src/` so lint, types, bandit and coverage cover it), `src/fab/goose/remote.py`, `src/fab/engine/checks.py`, tests
   - Done (2026-12-26): 36 contract tests (18 local + 18 through a real shim on uvicorn) plus the shim's own rules; the env entrypoint checked by hand. The toolchain check also goes through the shim (`POST /which`), so intake looks in the goose container. Still for T22: `GET /stacks` and `/readyz` should ask the runner in docker/k8s mode.
 
-- [ ] **T22: Images + compose + `fab --deploy docker`** (M)
+- [x] **T22: Images + compose + `fab --deploy docker`** (M)
   - Acceptance: `Dockerfile.fabric` (python 3.13-slim, non-root); `Dockerfile.goose` installs goose, the goose_runner and every `deploy/toolchains/*.sh` named in `FAB_STACKS` (empty = all); `compose.yaml` runs fabric, goose and mongo with the shared workspace and cache volumes; `fab --deploy docker [--down]`; `/readyz` OK (SC-9).
   - Verify: `docker compose -f deploy/docker/compose.yaml up -d --wait && curl -fsS localhost:8420/readyz`; `tests/e2e/test_docker_smoke.py`
   - Deps: T21 · Files: `deploy/docker/*`, `deploy/toolchains/python.sh`, `src/fab/deploy.py`
+  - Done (2026-12-26): `tests/e2e/test_docker_smoke.py` (run with `FAB_DOCKER_TESTS=1`; CI job comes with T24) builds the images and runs a whole task through fabric, goose and mongo: fake goose, real python checks in the goose container, local delivery into `FAB_PROJECTS_DIR`. Checked by hand with the real `.env` (runner token from the environment): stack healthy, `/readyz` 200, 503 with goose stopped, `--doctor` from the goose container, no GitHub/Jira variables in the goose container, `--down` keeps volumes. Added `FAB_PROJECTS_DIR` (local destinations in docker/k8s must be inside it) and the runner check in `/readyz`; `GET /stacks` asks the goose container. On the Pi: Raspberry Pi 4 needs `FAB_MONGO_IMAGE=mongo:4.4.18`.
 
 - [ ] **T23: k3d manifests + `fab --deploy k8s`** (M)
   - Acceptance: kustomize base with fabric and goose Deployments (1 pod each), a mongo StatefulSet, a workspace PVC, a Secret from `.env`, and Services; a k3d cluster config imports the local images; `fab --deploy k8s [--down]`; `/readyz` OK (SC-10).

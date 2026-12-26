@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     """Server the CLI/TUI talks to; defaults to ``http://FAB_API_HOST:FAB_API_PORT``."""
     mongo_uri: SecretStr = SecretStr("mongodb://localhost:27017/fab")
     workspace_root: Path = Field(default=Path("~/.fab/workspaces"), validate_default=True)
+    projects_dir: Path | None = None
+    """docker/k8s: the host directory mounted at the same path in both containers; local
+    destinations must be inside it (in local mode it is not used)."""
 
     # --- engine -----------------------------------------------------------------------------
     max_fix_attempts: int = Field(default=3, ge=1, le=20)
@@ -141,6 +144,16 @@ class Settings(BaseSettings):
     @classmethod
     def _expand_workspace(cls, value: Path) -> Path:
         return value.expanduser()
+
+    @field_validator("projects_dir")
+    @classmethod
+    def _expand_projects(cls, value: Path | None) -> Path | None:
+        if value is None or not str(value).strip():
+            return None
+        value = value.expanduser()
+        if not value.is_absolute():
+            raise ValueError("must be an absolute path")
+        return value
 
     @field_validator("goose_runner_url")
     @classmethod

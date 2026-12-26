@@ -46,6 +46,9 @@ class Runtime:
     worker: Worker
     service: TaskService
     notifier: Notifier
+    toolchain_check: ToolchainCheck = doctor
+    runner: RunnerClient | None = None
+    """The goose runner (docker/k8s): ``/readyz`` also asks it."""
 
 
 def build_executor(settings: Settings) -> GooseExecutor:
@@ -118,9 +121,14 @@ def build_runtime(
     jira = jira if jira is not None else build_jira(settings)
     redact = Redactor.from_settings(settings)
     workspaces = DestinationWorkspaces(
-        LocalWorkspaces(settings.workspace_root),
+        LocalWorkspaces(
+            settings.workspace_root,
+            confined=settings.mode is not Mode.LOCAL,
+            confine_to=settings.projects_dir,
+        ),
         None if provider is None else RepoWorkspaces(settings.workspace_root, provider),
     )
+    toolchain_check = toolchain_check or build_toolchain_check(settings)
     stages = GooseStages(
         repos,
         registry=registry,
@@ -129,7 +137,7 @@ def build_runtime(
         loader=SourceLoader(jira),
         max_fix_attempts=settings.max_fix_attempts,
         checks=checks or build_checks(settings),
-        toolchain_check=toolchain_check or build_toolchain_check(settings),
+        toolchain_check=toolchain_check,
         provider=provider,
         redact=redact,
     )
@@ -156,4 +164,7 @@ def build_runtime(
         )
     repos.tasks.observers.append(notifier.observe)
     service = TaskService(repos, engine, registry=registry)
-    return Runtime(repos, registry, engine, worker, service, notifier)
+    runner = None if settings.mode is Mode.LOCAL else runner_client(settings)
+    return Runtime(
+        repos, registry, engine, worker, service, notifier, toolchain_check, runner=runner
+    )

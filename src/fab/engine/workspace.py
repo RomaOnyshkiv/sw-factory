@@ -107,10 +107,29 @@ class ScratchWorkspaces:
         return None  # kept for inspection; FAB_WORKSPACE_ROOT is the fabric's own space
 
 
+NO_PROJECTS_DIR = (
+    "local destinations in docker/k8s mode need FAB_PROJECTS_DIR: the host directory that is "
+    "mounted into the containers"
+)
+
+
 class LocalWorkspaces:
-    def __init__(self, root: Path, git: Git | None = None) -> None:
+    """``confine_to``: in docker/k8s mode the projects directory every local destination must be
+    inside (``None`` there refuses local destinations), so a path the container cannot see is
+    never created inside the container and lost."""
+
+    def __init__(
+        self,
+        root: Path,
+        git: Git | None = None,
+        *,
+        confined: bool = False,
+        confine_to: Path | None = None,
+    ) -> None:
         self.root = root
         self.git = git or Git()
+        self.confined = confined
+        self.confine_to = confine_to
 
     async def prepare(self, task: Task, run: Run, *, title: str) -> Workspace:
         path = run_dir(self.root, task.id, run.id)
@@ -165,6 +184,15 @@ class LocalWorkspaces:
         if task.destination.type is not DestinationType.LOCAL:
             raise WorkspaceError("LocalWorkspaces only handles local destinations")
         dest = Path(task.destination.value)
+        if self.confined:
+            if self.confine_to is None:
+                raise WorkspaceError(NO_PROJECTS_DIR)
+            outside = ".." in dest.parts or not dest.is_relative_to(self.confine_to)
+            if not dest.is_absolute() or outside:
+                raise WorkspaceError(
+                    f"destination {dest} is not inside FAB_PROJECTS_DIR ({self.confine_to}), "
+                    "the only host directory the containers can see"
+                )
         if await asyncio.to_thread(dest.exists) and not await asyncio.to_thread(dest.is_dir):
             raise WorkspaceError(f"destination {dest} exists and is not a directory")
         await asyncio.to_thread(dest.mkdir, parents=True, exist_ok=True)

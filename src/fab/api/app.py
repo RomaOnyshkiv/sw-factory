@@ -71,13 +71,23 @@ def create_app(runtime: Runtime, settings: Settings) -> FastAPI:
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/readyz", tags=["probes"], summary="MongoDB answers", response_model=None)
+    @app.get(
+        "/readyz",
+        tags=["probes"],
+        summary="MongoDB (and in docker/k8s the goose runner) answer",
+        response_model=None,
+    )
     async def readyz(request: Request) -> JSONResponse | dict[str, str]:
         try:
             await asyncio.wait_for(runtime.repos.ping(), READY_TIMEOUT_S)
         except Exception as exc:  # any failure means "not ready"
             log.warning("readyz: MongoDB is not reachable: %s", type(exc).__name__)
             return problem_response(request, 503, "MongoDB is not reachable", kind="not-ready")
+        if runtime.runner is not None and not await runtime.runner.healthy():
+            log.warning("readyz: the goose runner is not reachable")
+            return problem_response(
+                request, 503, "the goose runner is not reachable", kind="not-ready"
+            )
         return {"status": "ready"}
 
     return app
