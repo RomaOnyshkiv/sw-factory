@@ -187,9 +187,10 @@ Each stack task contains its profile, toolchain installer, `passing`/`failing` s
   - Verify: `docker compose run --rm goose pytest tests/stacks -m stack_java`
   - Deps: T22 · Files: `src/fab/stacks/java.py`, `deploy/toolchains/java.sh`, `tests/fixtures/sample_projects/java/*`, `tests/stacks/test_java.py`
   - Done (2026-12-26): Maven (wins if both) or Gradle, wrapper when executable; checks: build, unit, integration (failsafe `*IT` / `integrationTest` if defined), then the project's own Checkstyle and SpotBugs (a bundled Checkstyle 9.3 cannot parse Java 21, so the project pins versions; goose is told how). Goose image: Temurin 21.0.13.1, Maven 3.9.16, Gradle 9.9.4, all checksum-pinned; caches on `/cache`. `scripts/stack-tests.sh [marker]` runs `tests/stacks` inside the goose image (new `stack-tests` job in images.yml): 12 passed (python + java); each failing sample fails exactly its check (unit, checkstyle, spotbugs, gradle test).
-- [ ] **T26: node** (M). Package manager from the lockfile, jest/vitest, eslint, tsc, audit, optional Playwright.
+- [x] **T26: node** (M). Package manager from the lockfile, jest/vitest, eslint, tsc, audit, optional Playwright.
   - Acceptance: npm, pnpm and yarn are each detected from their lockfile; the passing samples are green; the failing samples are caught by the right check.
   - Verify: `... -m stack_node` · Deps: T22 · Files: `stacks/node.py`, `toolchains/node.sh`, samples, test
+  - Done (2026-12-26): Node 24.24.0 (checksum-pinned) with npm and corepack; pnpm/yarn run as `corepack <pm>` at the project's `packageManager` version, so nothing else is installed. Caches (npm, corepack, pnpm store) on `/cache`. Samples: npm TypeScript (passing, failing unit, failing tsc, failing lint), pnpm with an integration suite, Yarn 4; stack tests 18 passed in the goose image (python + java + node). A failing build stops later checks (existing runner rule), so tsc as the build script fails at `build`.
 - [ ] **T27: rust** (S). build, test, fmt, clippy `-D warnings`, cargo-audit.
   - Acceptance: detects `Cargo.toml`; the passing sample is green; the failing samples are caught by the right check (tests, clippy, fmt).
   - Verify: `... -m stack_rust` · Deps: T22 · Files: `stacks/rust.py`, `toolchains/rust.sh`, samples, test

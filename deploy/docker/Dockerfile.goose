@@ -61,6 +61,11 @@ ENV PATH=/usr/local/bin:/usr/bin:/bin \
     JAVA_HOME=/opt/java/jdk-21 \
     MAVEN_ARGS="-B -ntp -Dmaven.repo.local=/cache/m2" \
     GRADLE_USER_HOME=/cache/gradle \
+    NPM_CONFIG_CACHE=/cache/npm \
+    COREPACK_HOME=/cache/corepack \
+    npm_config_store_dir=/cache/pnpm-store \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    npm_config_update_notifier=false \
     GOOSE_DISABLE_KEYRING=1 \
     FAB_WORKSPACE_ROOT=/workspaces \
     FAB_GOOSE_BIN=goose

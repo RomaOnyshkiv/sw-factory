@@ -36,6 +36,7 @@ fab = "fab.cli.main:cli"
 [project.entry-points."fab.stacks"]
 python = "fab.stacks.python:PythonProfile"
 java = "fab.stacks.java:JavaProfile"
+node = "fab.stacks.node:NodeProfile"
 
 [dependency-groups]
 dev = [
@@ -89,6 +90,7 @@ markers = [
     "docker: builds the images and runs docker compose (needs FAB_DOCKER_TESTS=1)",
     "stack_python: runs the real python toolchain (uv) on sample projects",
     "stack_java: runs the real java toolchain (JDK 21, Maven, Gradle) on sample projects",
+    "stack_node: runs the real node toolchain (Node 24, npm, corepack pnpm/yarn) on sample projects",
 ]
 
 [tool.coverage.run]

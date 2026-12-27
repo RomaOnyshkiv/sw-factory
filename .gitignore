@@ -27,3 +27,7 @@ junit*.xml
 .fab/
 reports/
 .ci-venv/
+
+# node (sample projects, goose workspaces)
+node_modules/
+.yarn/
