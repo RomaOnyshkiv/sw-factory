@@ -193,7 +193,7 @@ async def test_plan_then_approve_builds_and_completes(make_harness: Any) -> None
     assert str(run.workspace_path) == str(workspace)
     assert run.goose_sessions == [f"fab-{out.run_id}-plan"]
     assert (workspace / ".fab" / "requirements.md").read_text().startswith("Add CSV export")
-    assert (workspace / ".fab" / ".gitignore").read_text().endswith("*\n")
+    assert (workspace / ".fab" / ".gitignore").read_text().endswith("*\n!stack\n")
 
     out = await h.engine.decide(task.id, approved=True, by="roma")
     assert out.status is Status.COMPLETED

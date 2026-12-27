@@ -38,6 +38,8 @@ python = "fab.stacks.python:PythonProfile"
 java = "fab.stacks.java:JavaProfile"
 node = "fab.stacks.node:NodeProfile"
 rust = "fab.stacks.rust:RustProfile"
+esp32-micropython = "fab.stacks.esp32_micropython:Esp32MicropythonProfile"
+esp32-circuitpython = "fab.stacks.esp32_circuitpython:Esp32CircuitpythonProfile"
 
 [dependency-groups]
 dev = [
@@ -66,7 +68,7 @@ default-groups = ["dev"]
 line-length = 100
 target-version = "py313"
 src = ["src", "tests"]
-extend-exclude = ["*.md"]
+extend-exclude = ["*.md", "tests/fixtures/sample_projects"]  # linted by their own stack checks
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "S"]
@@ -93,6 +95,8 @@ markers = [
     "stack_java: runs the real java toolchain (JDK 21, Maven, Gradle) on sample projects",
     "stack_node: runs the real node toolchain (Node 24, npm, corepack pnpm/yarn) on sample projects",
     "stack_rust: runs the real rust toolchain (cargo, clippy, rustfmt, cargo-audit) on sample projects",
+    "stack_esp32_micropython: runs mpy-cross, the MicroPython unix port, pytest, ruff, mypy on samples",
+    "stack_esp32_circuitpython: runs CircuitPython mpy-cross, pytest, ruff, mypy on sample projects",
 ]
 
 [tool.coverage.run]

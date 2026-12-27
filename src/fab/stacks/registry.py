@@ -13,6 +13,8 @@ from pathlib import Path
 from fab.stacks.base import StackProfile
 
 ENTRY_POINT_GROUP = "fab.stacks"
+STACK_FILE = Path(".fab") / "stack"
+"""A committed file naming the workspace's stack: it wins over detection (SPEC §3a)."""
 
 
 class StackError(Exception):
@@ -67,8 +69,29 @@ class Registry:
             ) from None
 
     def detect(self, workspace: Path) -> list[str]:
-        """Ids of every enabled profile that recognises the workspace, sorted."""
-        return [stack for stack in self.ids if self._profiles[stack].detect(workspace)]
+        """Ids of the enabled profiles that recognise the workspace, sorted.
+
+        ``.fab/stack`` naming an enabled stack decides alone. Otherwise a match drops the stacks
+        its profile ``supersedes`` (a MicroPython project is also a Python one).
+        """
+        pinned = pinned_stack(workspace)
+        if pinned in self._profiles:
+            return [pinned]
+        found = [stack for stack in self.ids if self._profiles[stack].detect(workspace)]
+        superseded = {
+            other for stack in found for other in getattr(self._profiles[stack], "supersedes", ())
+        }
+        return [stack for stack in found if stack not in superseded]
+
+
+def pinned_stack(workspace: Path) -> str | None:
+    """The stack id in ``.fab/stack`` (its first line), if the file exists."""
+    try:
+        text = (workspace / STACK_FILE).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    first = text.strip().splitlines()[0].strip() if text.strip() else ""
+    return first or None
 
 
 def _load(ep: EntryPoint) -> StackProfile:

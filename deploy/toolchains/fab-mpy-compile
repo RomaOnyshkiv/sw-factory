@@ -1,0 +1,26 @@
+#!/bin/sh
+# fab-mpy-compile <mpy-cross> [dir]: compile every .py under dir (default .) with the given
+# mpy-cross, as the build check of the esp32-micropython / esp32-circuitpython stacks.
+# The .mpy output goes to a temporary directory, so the workspace is untouched. Tests, virtual
+# environments and hidden directories are skipped. Exit 1 if any module fails to compile.
+set -eu
+[ $# -ge 1 ] || { echo "usage: fab-mpy-compile <mpy-cross> [dir]" >&2; exit 2; }
+compiler=$1
+root=${2:-.}
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+list="$out/modules"
+find "$root" -mindepth 1 \( -name '.*' -o -name tests -o -name test -o -name venv -o -name node_modules \
+  -o -name __pycache__ \) -prune -o -type f -name '*.py' -print | sort > "$list"
+count=0
+failed=0
+while IFS= read -r module; do
+  count=$((count + 1))
+  if ! "$compiler" -o "$out/$count.mpy" "$module"; then
+    failed=$((failed + 1))
+  fi
+done < "$list"
+"$compiler" --version 2>/dev/null | head -1 || true
+echo "$count module(s), $failed failed"
+[ "$count" -gt 0 ] || { echo "no .py modules found under $root" >&2; exit 1; }
+[ "$failed" -eq 0 ]
