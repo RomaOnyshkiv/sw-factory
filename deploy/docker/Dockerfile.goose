@@ -61,6 +61,9 @@ ENV PATH=/usr/local/bin:/usr/bin:/bin \
     JAVA_HOME=/opt/java/jdk-21 \
     MAVEN_ARGS="-B -ntp -Dmaven.repo.local=/cache/m2" \
     GRADLE_USER_HOME=/cache/gradle \
+    RUSTUP_HOME=/opt/rustup \
+    CARGO_HOME=/cache/cargo \
+    CARGO_TERM_COLOR=never \
     NPM_CONFIG_CACHE=/cache/npm \
     COREPACK_HOME=/cache/corepack \
     npm_config_store_dir=/cache/pnpm-store \

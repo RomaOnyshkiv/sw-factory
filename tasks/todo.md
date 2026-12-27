@@ -191,9 +191,10 @@ Each stack task contains its profile, toolchain installer, `passing`/`failing` s
   - Acceptance: npm, pnpm and yarn are each detected from their lockfile; the passing samples are green; the failing samples are caught by the right check.
   - Verify: `... -m stack_node` · Deps: T22 · Files: `stacks/node.py`, `toolchains/node.sh`, samples, test
   - Done (2026-12-26): Node 24.24.0 (checksum-pinned) with npm and corepack; pnpm/yarn run as `corepack <pm>` at the project's `packageManager` version, so nothing else is installed. Caches (npm, corepack, pnpm store) on `/cache`. Samples: npm TypeScript (passing, failing unit, failing tsc, failing lint), pnpm with an integration suite, Yarn 4; stack tests 18 passed in the goose image (python + java + node). A failing build stops later checks (existing runner rule), so tsc as the build script fails at `build`.
-- [ ] **T27: rust** (S). build, test, fmt, clippy `-D warnings`, cargo-audit.
+- [x] **T27: rust** (S). build, test, fmt, clippy `-D warnings`, cargo-audit.
   - Acceptance: detects `Cargo.toml`; the passing sample is green; the failing samples are caught by the right check (tests, clippy, fmt).
   - Verify: `... -m stack_rust` · Deps: T22 · Files: `stacks/rust.py`, `toolchains/rust.sh`, samples, test
+  - Done (2026-12-26): rustup 1.29.4 + Rust 1.101.0 (minimal, clippy, rustfmt) read-only in /opt/rustup, gcc as the linker, cargo-audit 0.23.0 prebuilt (no upstream checksums; sha256 pinned at download). CARGO_HOME=/cache/cargo (registry, advisory DB). Samples: passing (lib + bin + tests/), unlocked binary-only workspace, failing unit/clippy/fmt; stack tests 23 passed (python + java + node + rust). The goose image is now 2.86 GB.
 - [ ] **T28: esp32-micropython + esp32-circuitpython** (M). mpy-cross, host pytest with stubs, the micropython unix port, ruff and mypy with stubs.
   - Acceptance: both profiles are detected; a syntax error is caught by the mpy-cross check; a failing host test is caught.
   - Verify: `... -m "stack_esp32_micropython or stack_esp32_circuitpython"` · Deps: T22 · Files: `stacks/esp32_micropython.py`, `stacks/esp32_circuitpython.py`, `toolchains/esp32-micropython.sh`, `toolchains/esp32-circuitpython.sh`, samples, test

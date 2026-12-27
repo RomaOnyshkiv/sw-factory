@@ -31,3 +31,4 @@ reports/
 # node (sample projects, goose workspaces)
 node_modules/
 .yarn/
+target/

@@ -37,6 +37,7 @@ fab = "fab.cli.main:cli"
 python = "fab.stacks.python:PythonProfile"
 java = "fab.stacks.java:JavaProfile"
 node = "fab.stacks.node:NodeProfile"
+rust = "fab.stacks.rust:RustProfile"
 
 [dependency-groups]
 dev = [
@@ -91,6 +92,7 @@ markers = [
     "stack_python: runs the real python toolchain (uv) on sample projects",
     "stack_java: runs the real java toolchain (JDK 21, Maven, Gradle) on sample projects",
     "stack_node: runs the real node toolchain (Node 24, npm, corepack pnpm/yarn) on sample projects",
+    "stack_rust: runs the real rust toolchain (cargo, clippy, rustfmt, cargo-audit) on sample projects",
 ]
 
 [tool.coverage.run]
