@@ -82,9 +82,11 @@ def init_fab_dir(workspace: Path) -> Path:
 
 
 def branch_for(task: Task, title: str) -> str:
+    """``--summary`` if given, else the requirements' title, else the task's short name."""
     key = task.source.jira_key
     summary = title.removeprefix(key).strip(" :-") if key else title
-    for candidate in (summary, task.short_name):
+    given = [task.summary] if task.summary else []
+    for candidate in (*given, summary, task.short_name):
         try:
             return branch_name(candidate, jira_key=key)
         except ValueError:
