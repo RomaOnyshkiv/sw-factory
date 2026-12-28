@@ -1,0 +1,15 @@
+# EXPERIMENTAL hardware-in-the-loop on k3d (T31). Not applied by `fab --deploy k8s`.
+# The board's device must reach the k3d node first: create the cluster with
+#   k3d cluster create ... --volume /dev/ttyUSB0:/dev/ttyUSB0@server:0
+# then add it to the generated overlay (~/.fab/k8s/<cluster>/kustomization.yaml):
+#   components: [<checkout>/deploy/k8s/overlays/hil]
+# and apply that overlay: kubectl --context k3d-<cluster> apply -k ~/.fab/k8s/<cluster>
+# It runs the goose pod privileged with the device mounted, which is why it is opt-in and
+# documented, never automatic. Each flash still needs a hil_flash approval in fab.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - path: goose-device.yaml
+    target:
+      kind: Deployment
+      name: goose

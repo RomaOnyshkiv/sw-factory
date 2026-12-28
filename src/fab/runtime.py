@@ -141,6 +141,7 @@ def build_runtime(
         provider=provider,
         redact=redact,
         workspace_root=settings.workspace_root,
+        hil_port=settings.hil_port if settings.hil_enabled else None,
     )
     engine = Engine(
         repos, checkpointer, stages, max_fix_attempts=settings.max_fix_attempts, cancels=cancels

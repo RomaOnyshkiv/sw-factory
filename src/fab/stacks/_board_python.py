@@ -17,7 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fab.domain.enums import CheckKind
-from fab.stacks.base import CheckSpec
+from fab.stacks.base import CheckSpec, HilSteps
 
 DEVICE_TEST_DIRS = ("tests/unix", "tests/hil")
 """Not host-CPython tests: the unix port runs one, the board the other (HIL, T31)."""
@@ -77,3 +77,20 @@ def mentions(workspace: Path, names: tuple[str, ...], words: tuple[str, ...]) ->
             if any(word in text for word in words):
                 return True
     return False
+
+
+def board_hil(workspace: Path, port: str, *, circuitpython: bool) -> HilSteps:
+    """``fab-mpy-hil``: copy the app and ``tests/hil/`` to the board, run the tests there."""
+    tests = sorted((workspace / "tests" / "hil").glob("test_*.py"))
+    if not tests:
+        return HilSteps(checks=[], files=[])
+    if circuitpython:
+        root = [workspace / n for n in ("code.py", "boot.py") if (workspace / n).is_file()]
+    else:
+        root = sorted(workspace.glob("*.py"))
+    lib = sorted(p for p in (workspace / "lib").rglob("*") if p.is_file())
+    flag = ("--circuitpython",) if circuitpython else ()
+    check = CheckSpec(
+        name="hil board tests", kind=CheckKind.HIL, command=("fab-mpy-hil", port, *flag)
+    )
+    return HilSteps(checks=[check], files=[*root, *lib, *tests])

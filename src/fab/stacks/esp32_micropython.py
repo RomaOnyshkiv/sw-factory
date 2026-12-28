@@ -15,7 +15,7 @@ from pathlib import Path
 
 from fab.domain.enums import CheckKind
 from fab.stacks import _board_python as board
-from fab.stacks.base import CheckSpec
+from fab.stacks.base import CheckSpec, HilSteps
 
 MYPY_CONFIG = "/opt/micropython/mypy.ini"
 ENTRY_FILES = ("boot.py", "main.py")
@@ -31,7 +31,8 @@ ESP32 MicroPython stack rules (MicroPython 1.29, board target from FAB_ESP32_TAR
     `machine` in code under test without a fake (`sys.modules` in a conftest is fine).
   - `tests/unix/test_*.py`: `unittest` tests run on the MicroPython unix port (no hardware
     modules there either), for behaviour that must hold on MicroPython itself.
-  - `tests/hil/`: on-device tests, run only with hardware-in-the-loop (needs approval).
+  - `tests/hil/test_*.py`: on-board tests, plain `test_*` functions that raise on failure
+    (no unittest on the board); run only with hardware-in-the-loop and a human's approval.
 - Code must compile with MicroPython's `mpy-cross` (no CPython-only syntax or modules such as
   `dataclasses`, `typing` at runtime, or `pathlib`); use `time.sleep_ms`, `micropython.const`, ...
 - Type hints are checked by mypy against micropython-esp32-stubs; ruff must pass.
@@ -78,6 +79,9 @@ class Esp32MicropythonProfile:
             ),
         ]
         return specs
+
+    def hil(self, workspace: Path, port: str) -> HilSteps:
+        return board.board_hil(workspace, port, circuitpython=False)
 
     def prompt_context(self) -> str:
         return PROMPT_CONTEXT

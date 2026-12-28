@@ -36,6 +36,7 @@ from pydantic import ValidationError
 from fab.config import Mode, Settings, default_env_files
 
 COMPOSE = Path("deploy/docker/compose.yaml")
+COMPOSE_HIL = Path("deploy/docker/compose.hil.yaml")
 K3D_CONFIG = Path("deploy/k3d/cluster.yaml")
 K8S_BASE = Path("deploy/k8s/base")
 PROJECT = "fab"
@@ -50,8 +51,9 @@ IMAGES = {"fabric": "fab-fabric:local", "goose": "fab-goose:local"}
 FABRIC_VARS = (
     "FAB_RUNNER_TOKEN", "FAB_API_KEYS", "FAB_MAX_FIX_ATTEMPTS", "FAB_MAX_CONCURRENT_RUNS",
     "FAB_STAGE_TIMEOUT_MIN", "FAB_GOOSE_PROVIDER", "FAB_GOOSE_MODEL", "FAB_WEBHOOK_URL",
-    "FAB_ENABLED_STACKS", "FAB_ESP32_TARGET", "GITHUB_TOKEN", "JIRA_BASE_URL", "JIRA_EMAIL",
-    "JIRA_API_TOKEN", "JIRA_STATUS_IN_PROGRESS", "JIRA_STATUS_IN_REVIEW",
+    "FAB_ENABLED_STACKS", "FAB_ESP32_TARGET", "FAB_HIL_ENABLED", "FAB_HIL_PORT", "GITHUB_TOKEN",
+    "JIRA_BASE_URL", "JIRA_EMAIL", "JIRA_API_TOKEN", "JIRA_STATUS_IN_PROGRESS",
+    "JIRA_STATUS_IN_REVIEW",
 )  # fmt: skip
 GOOSE_VARS = (
     "FAB_RUNNER_TOKEN", "GOOSE_PROVIDER", "GOOSE_MODEL", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
@@ -112,6 +114,14 @@ def compose_env(settings: Settings, environ: Mapping[str, str] | None = None) ->
     # and every deploy would replace containers whose code did not change
     env.setdefault("BUILDX_NO_DEFAULT_ATTESTATIONS", "1")
     return env
+
+
+def hil_compose(settings: Settings, compose: Path) -> list[Path]:
+    """``compose.hil.yaml`` (device passthrough) when HIL is on with a local device path."""
+    port = settings.hil_port or ""
+    if settings.hil_enabled and port.startswith("/dev/"):
+        return [compose.parent / COMPOSE_HIL.name]
+    return []
 
 
 def compose_command(
@@ -206,7 +216,7 @@ def _docker(
     overrides: Sequence[Path],
 ) -> int:
     docker = _tool("docker")
-    stack = [compose, *overrides]
+    stack = [compose, *hil_compose(settings, compose), *overrides]
     env = compose_env(settings)
     if down:
         for name in ("FAB_RUNNER_TOKEN", "FAB_API_KEYS"):

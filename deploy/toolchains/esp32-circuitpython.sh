@@ -23,3 +23,5 @@ rm -rf "$tmp"
 install -m 0755 "$(dirname "$0")/fab-mpy-compile" /usr/local/bin/fab-mpy-compile
 
 mpy-cross-circuitpython --version
+
+sh "$(dirname "$0")/fab-mpremote-setup"

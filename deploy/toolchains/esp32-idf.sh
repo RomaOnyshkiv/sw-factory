@@ -1,8 +1,8 @@
 #!/bin/sh
 # esp32-idf stack (SPEC §3a): ESP-IDF v5.5 from the release tag (the commit is pinned and
 # checked), its compilers for FAB_IDF_TARGETS via ESP-IDF's own install.sh (which verifies every
-# download's sha256), cppcheck, and the wrappers idf.py (ESP-IDF environment loaded) and
-# fab-idf-host-test (Unity tests on the linux target).
+# download's sha256), cppcheck, and the wrappers idf.py (ESP-IDF environment loaded),
+# fab-idf-host-test (Unity tests on the linux target) and fab-idf-hil (on-board tests).
 set -eu
 
 IDF_VERSION=v5.5.7
@@ -39,7 +39,8 @@ if [ "$actual" != "$IDF_COMMIT" ]; then
   echo "esp32-idf: $IDF_VERSION is $actual, expected $IDF_COMMIT" >&2
   exit 1
 fi
-retry "$IDF_PATH/install.sh" "${FAB_IDF_TARGETS:-esp32}"
+# --enable-pytest: pytest-embedded for the hardware-in-the-loop tests (fab-idf-hil)
+retry "$IDF_PATH/install.sh" --enable-pytest "${FAB_IDF_TARGETS:-esp32}"
 # keep the tools and the python env; drop download archives and git history
 rm -rf "$IDF_TOOLS_PATH/dist" "$IDF_PATH/.git"
 find "$IDF_PATH" -name .git -prune -exec rm -rf {} + 2>/dev/null || true
@@ -50,6 +51,7 @@ install -d -m 1777 "$IDF_TOOLS_PATH/root_managed_components"
 here=$(dirname "$0")
 install -m 0755 "$here/fab-idf-py" /usr/local/bin/idf.py
 install -m 0755 "$here/fab-idf-host-test" /usr/local/bin/fab-idf-host-test
+install -m 0755 "$here/fab-idf-hil" /usr/local/bin/fab-idf-hil
 
 idf.py --version
 cppcheck --version

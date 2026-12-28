@@ -14,7 +14,7 @@ from pathlib import Path
 
 from fab.domain.enums import CheckKind
 from fab.stacks import _board_python as board
-from fab.stacks.base import CheckSpec
+from fab.stacks.base import CheckSpec, HilSteps
 
 STUBS = "circuitpython-stubs==11.0.1"
 CIRCUITPYTHON_SIGNS = ("lib", "boot.py", "settings.toml")
@@ -25,8 +25,9 @@ ESP32 CircuitPython stack rules (CircuitPython 11):
   modules in `lib/` (your own and Adafruit libraries, pinned in a `requirements.txt` for circup).
   Put the logic in `lib/` modules that take pins/peripherals as arguments.
 - Tests: `tests/test_*.py`, pytest on host CPython, importing from `lib/` (it is on the path) and
-  passing fakes for `board`, `digitalio`, ... objects. `tests/hil/` is for on-device tests, run
-  only with hardware-in-the-loop (needs approval).
+  passing fakes for `board`, `digitalio`, ... objects. `tests/hil/test_*.py` holds on-board
+  tests: plain `test_*` functions that raise on failure, run only with hardware-in-the-loop and
+  a human's approval.
 - Code must compile with CircuitPython's `mpy-cross` (no CPython-only syntax or modules).
 - mypy runs with the generic circuitpython-stubs: pin names (`board.LED`, `board.IO13`) are per
   board and not in them, so keep pin lookups in one place and mark those lines
@@ -66,6 +67,9 @@ class Esp32CircuitpythonProfile:
                 ),
             ),
         ]
+
+    def hil(self, workspace: Path, port: str) -> HilSteps:
+        return board.board_hil(workspace, port, circuitpython=True)
 
     def prompt_context(self) -> str:
         return PROMPT_CONTEXT

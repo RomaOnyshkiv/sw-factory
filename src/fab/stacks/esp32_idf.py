@@ -24,7 +24,7 @@ import re
 from pathlib import Path
 
 from fab.domain.enums import CheckKind
-from fab.stacks.base import CheckSpec
+from fab.stacks.base import CheckSpec, HilSteps
 
 DEFAULT_TARGET = "esp32"
 BUILD_TIMEOUT_S = 1800.0  # the first build compiles all of ESP-IDF's components
@@ -46,6 +46,8 @@ ESP-IDF stack rules (ESP-IDF v5.5, C11/C++17, chip from sdkconfig or FAB_ESP32_T
 - No warnings (ESP-IDF builds with -Werror=all) and no cppcheck findings.
 - The fabric runs: `idf.py build` (with `-D IDF_TARGET=<chip>` when there is no sdkconfig),
   `fab-idf-host-test host_test`, `cppcheck` on main/, components/, host_test/main/.
+- On-board tests (optional) go in `tests/hil/` as pytest-embedded tests (`dut.expect(...)`); the
+  fabric runs them only with hardware-in-the-loop enabled and a human's flash approval.
 - Never flash a device, change eFuses, or enable flash encryption / secure boot.
   Never delete, skip or weaken existing tests.
 """
@@ -105,8 +107,32 @@ class Esp32IdfProfile:
             build / "flasher_args.json",
         ]
 
+    def hil(self, workspace: Path, port: str) -> HilSteps:
+        """Flash the built app; with ``tests/hil/``, pytest-embedded flashes it and tests it."""
+        if (workspace / "tests" / "hil").is_dir():
+            check = CheckSpec(
+                name="hil pytest-embedded",
+                kind=CheckKind.HIL,
+                command=("fab-idf-hil", port, _chip(workspace)),
+                timeout_s=BUILD_TIMEOUT_S,
+            )
+        else:
+            check = CheckSpec(
+                name="hil flash", kind=CheckKind.HIL, command=("idf.py", "-p", port, "flash")
+            )
+        return HilSteps(checks=[check], files=self.artifacts(workspace))
+
     def prompt_context(self) -> str:
         return PROMPT_CONTEXT
+
+
+def _chip(workspace: Path) -> str:
+    """The chip the app was built for: the generated ``sdkconfig`` first."""
+    try:
+        found = _TARGET.search((workspace / "sdkconfig").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        found = None
+    return found.group(1) if found else _target(workspace)
 
 
 def _target(workspace: Path) -> str:

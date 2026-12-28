@@ -1,0 +1,12 @@
+# Hardware-in-the-loop (T31): pass the board's serial device into the goose container.
+# `fab --deploy docker` adds this file when FAB_HIL_ENABLED=true and FAB_HIL_PORT is a device
+# path (/dev/...). An rfc2217:// port (e.g. a serial bridge on a Mac host, where Docker Desktop
+# cannot pass USB devices through) needs nothing here.
+# The container user joins the device's group (FAB_HIL_GID, default 20 = dialout on Debian and
+# Raspberry Pi OS) so it can open the port. Every flash still needs a hil_flash approval.
+services:
+  goose:
+    devices:
+      - "${FAB_HIL_PORT:?FAB_HIL_PORT is the board's device, e.g. /dev/ttyUSB0}:${FAB_HIL_PORT}"
+    group_add:
+      - "${FAB_HIL_GID:-20}"

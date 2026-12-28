@@ -56,3 +56,5 @@ chmod -R a+rX /opt/micropython
 
 mpy-cross --version
 micropython -c "import sys, unittest; print('micropython', sys.version)"
+
+sh "$(dirname "$0")/fab-mpremote-setup"

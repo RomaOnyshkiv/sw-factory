@@ -27,7 +27,7 @@ import configparser
 from pathlib import Path
 
 from fab.domain.enums import CheckKind
-from fab.stacks.base import CheckSpec
+from fab.stacks.base import CheckSpec, HilSteps
 
 NATIVE_ENV = "native"
 BUILD_TIMEOUT_S = 1800.0  # the first run downloads the platform, toolchain and framework
@@ -104,6 +104,21 @@ class Esp32PlatformioProfile:
     def artifacts(self, workspace: Path) -> list[Path]:
         build = workspace / ".pio" / "build"
         return [build / env / name for env in device_envs(workspace) for name in ARTIFACT_FILES]
+
+    def hil(self, workspace: Path, port: str) -> HilSteps:
+        """``pio test`` on the first device environment: builds the tests for the board,
+        uploads them and reads the results over serial."""
+        devices = device_envs(workspace)
+        if not devices:
+            return HilSteps(checks=[], files=[])
+        env = devices[0]
+        check = CheckSpec(
+            name=f"hil pio test {env}",
+            kind=CheckKind.HIL,
+            command=("pio", "test", "-e", env, "--upload-port", port, "--test-port", port),
+            timeout_s=BUILD_TIMEOUT_S,
+        )
+        return HilSteps(checks=[check], files=self.artifacts(workspace))
 
     def prompt_context(self) -> str:
         return PROMPT_CONTEXT

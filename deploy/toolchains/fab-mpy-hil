@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""fab-mpy-hil PORT [--circuitpython]: hardware-in-the-loop for MicroPython / CircuitPython (T31).
+
+Runs only after a `hil_flash` approval. Copies the app (root *.py, lib/) and tests/hil/ to the
+board with mpremote (PORT is a device path or an rfc2217:// URL), then runs every `test_*`
+function of every tests/hil/test_*.py module on the board through a small runner (no unittest
+needed, so it works on both ports). Exit 1 if a test fails or errors, or if none ran.
+It writes files only: firmware, eFuses and secure boot are never touched.
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+RESULT = "fab-hil:"
+RUNNER = """\
+import sys
+sys.path.append('/hil')
+ran = 0
+bad = 0
+for name in {modules!r}:
+    try:
+        module = __import__(name)
+    except Exception as exc:
+        bad += 1
+        print('FAIL', name, 'import:', repr(exc))
+        continue
+    for attr in sorted(dir(module)):
+        if attr.startswith('test_'):
+            ran += 1
+            try:
+                getattr(module, attr)()
+                print('ok  ', name, attr)
+            except Exception as exc:
+                bad += 1
+                print('FAIL', name, attr, repr(exc))
+print('{result}', ran, bad)
+"""
+
+
+def mpremote(port: str, *args: str) -> None:
+    cmd = ["mpremote", "connect", port, *args]
+    print("+", " ".join(cmd), flush=True)
+    subprocess.run(cmd, check=True)
+
+
+def app_files(root: Path, circuitpython: bool) -> list[Path]:
+    """What goes to the board's root: CircuitPython's code.py/boot.py (its modules live in
+    lib/), or every root module for MicroPython."""
+    if circuitpython:
+        return [root / name for name in ("code.py", "boot.py") if (root / name).is_file()]
+    return sorted(root.glob("*.py"))
+
+
+def main() -> int:
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    if len(args) != 1:
+        print(__doc__, file=sys.stderr)
+        return 2
+    port = args[0]
+    circuitpython = "--circuitpython" in sys.argv
+    root = Path.cwd()
+    tests = sorted((root / "tests" / "hil").glob("test_*.py"))
+    if not tests:
+        print("fab: no tests/hil/test_*.py to run on the board", file=sys.stderr)
+        return 1
+
+    mpremote(port, "exec", "import os\ntry:\n os.mkdir('/lib')\nexcept OSError:\n pass")
+    files = app_files(root, circuitpython)
+    if files:
+        mpremote(port, "fs", "cp", *[str(p.relative_to(root)) for p in files], ":/")
+    if (root / "lib").is_dir():
+        mpremote(port, "fs", "cp", "-r", "lib", ":/")
+    mpremote(port, "fs", "cp", "-r", "tests/hil", ":/")
+
+    script = RUNNER.format(modules=[t.stem for t in tests], result=RESULT)
+    runner = root / ".fab" / "hil_runner.py"  # .fab/ is never committed
+    runner.parent.mkdir(exist_ok=True)
+    runner.write_text(script)
+    proc = subprocess.run(
+        ["mpremote", "connect", port, "run", str(runner)], capture_output=True, text=True
+    )
+    sys.stdout.write(proc.stdout)
+    sys.stderr.write(proc.stderr)
+    summary = [line for line in proc.stdout.splitlines() if line.startswith(RESULT)]
+    if proc.returncode != 0 or not summary:
+        print("fab: the board did not report a result", file=sys.stderr)
+        return 1
+    ran, bad = (int(x) for x in summary[-1].split()[1:3])
+    print(f"fab: {ran} test(s) ran on the board, {bad} failed")
+    return 1 if bad or not ran else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

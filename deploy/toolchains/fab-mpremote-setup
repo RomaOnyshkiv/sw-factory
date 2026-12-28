@@ -1,0 +1,21 @@
+#!/bin/sh
+# Shared by esp32-micropython.sh and esp32-circuitpython.sh (idempotent): mpremote (wheel sha256
+# pinned) in /opt/mpremote and fab-mpy-hil, the hardware-in-the-loop helper (T31).
+set -eu
+MPREMOTE_VERSION=1.29.0
+MPREMOTE_SHA256=dedac688bcd65b9d4d5b7a66119332f2830000088321107994959333f53e41c8
+here=$(dirname "$0")
+if [ ! -x /opt/mpremote/bin/mpremote ]; then
+  tmp=$(mktemp -d)
+  wheel="$tmp/mpremote-${MPREMOTE_VERSION}-py3-none-any.whl"
+  curl -fsSL -o "$wheel" \
+    "https://files.pythonhosted.org/packages/py3/m/mpremote/mpremote-${MPREMOTE_VERSION}-py3-none-any.whl"
+  echo "${MPREMOTE_SHA256}  $wheel" | sha256sum -c -
+  uv venv --quiet --python "$(command -v python3)" /opt/mpremote
+  uv pip install --quiet --python /opt/mpremote/bin/python "$wheel"
+  rm -rf "$tmp"
+  ln -sf /opt/mpremote/bin/mpremote /usr/local/bin/mpremote
+  chmod -R a+rX /opt/mpremote
+fi
+install -m 0755 "$here/fab-mpy-hil" /usr/local/bin/fab-mpy-hil
+mpremote version

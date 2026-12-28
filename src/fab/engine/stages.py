@@ -17,7 +17,14 @@ from fab.engine.nodes.fix import FixStage
 from fab.engine.nodes.intake import Intake, ToolchainCheck
 from fab.engine.nodes.plan import PlanStage
 from fab.engine.nodes.verify import VerifyStage
-from fab.engine.results import Done, NeedInput, NeedScopeApproval, StageContext, VerifyReport
+from fab.engine.results import (
+    Done,
+    NeedFlashApproval,
+    NeedInput,
+    NeedScopeApproval,
+    StageContext,
+    VerifyReport,
+)
 from fab.engine.workspace import WorkspaceProvider
 from fab.goose.executor import GooseExecutor
 from fab.integrations.git import Git
@@ -43,6 +50,7 @@ class GooseStages:
         provider: GitProvider | None = None,
         redact: Callable[[str], str] | None = None,
         workspace_root: Path | None = None,
+        hil_port: str | None = None,
     ) -> None:
         self.repos = repos
         self.workspaces = workspaces
@@ -53,7 +61,9 @@ class GooseStages:
         self._build = BuildStage(
             repos, intake, executor, max_fix_attempts=max_fix_attempts, checks=checks
         )
-        self._verify = VerifyStage(repos, intake, checks=checks, workspace_root=workspace_root)
+        self._verify = VerifyStage(
+            repos, intake, checks=checks, workspace_root=workspace_root, hil_port=hil_port
+        )
         self._fix = FixStage(repos, intake, executor, max_fix_attempts=max_fix_attempts, git=git)
         self._deliver = DeliverStage(repos, workspaces, git, provider=provider, redact=redact)
 
@@ -63,7 +73,7 @@ class GooseStages:
     async def build(self, ctx: StageContext) -> Done | NeedInput:
         return await self._build(ctx)
 
-    async def verify(self, ctx: StageContext) -> VerifyReport:
+    async def verify(self, ctx: StageContext) -> VerifyReport | NeedFlashApproval:
         return await self._verify(ctx)
 
     async def fix(self, ctx: StageContext) -> Done | NeedInput | NeedScopeApproval:

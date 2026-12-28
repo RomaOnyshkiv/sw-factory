@@ -1,0 +1,20 @@
+# Mount the board's serial device (edit the path to your FAB_HIL_PORT) into the goose pod.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: goose
+spec:
+  template:
+    spec:
+      containers:
+        - name: goose
+          securityContext:
+            privileged: true  # a hostPath character device needs it; experimental
+          volumeMounts:
+            - name: hil-device
+              mountPath: /dev/ttyUSB0
+      volumes:
+        - name: hil-device
+          hostPath:
+            path: /dev/ttyUSB0
+            type: CharDevice
