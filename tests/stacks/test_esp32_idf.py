@@ -53,17 +53,18 @@ async def test_passing_project_builds_firmware_and_passes(sample: Path, tmp_path
 
 
 @pytest.mark.parametrize(
-    ("sample", "check", "evidence"),
+    ("sample", "checks", "evidence"),
     [
-        ("failing_build", "idf.py build", "error"),
-        ("failing_unit", "unity host", "1 Failures"),
-        ("failing_cppcheck", "cppcheck", "memleak"),
+        ("failing_build", ["idf.py build"], "error"),
+        ("failing_unit", ["unity host"], "1 Failures"),
+        ("failing_cppcheck", ["cppcheck", "clang-tidy"], "memleak"),  # the analyzer finds it too
+        ("failing_clang_tidy", ["clang-tidy"], "bugprone-implicit-widening"),  # cppcheck misses it
     ],
     indirect=["sample"],
 )
 async def test_failing_project_is_caught_by_the_right_check(
-    sample: Path, check: str, evidence: str
+    sample: Path, checks: list[str], evidence: str
 ) -> None:
     failed = await run(sample)
-    assert list(failed) == [check]
-    assert evidence in failed[check]
+    assert list(failed) == checks
+    assert evidence in failed[checks[0]]

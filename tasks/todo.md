@@ -233,7 +233,7 @@ Each stack task contains its profile, toolchain installer, `passing`/`failing` s
     - [x] redaction over all sinks (repo layer, commit/PR title, notifier) + tests/integration/test_redaction.py
     - [x] per-stack noise globs (`StackProfile.noise`; FIX scope check and DELIVER commit). Release patches still use only the fab-wide noise
     - [x] flash plan wording; VERIFY reuses the passed checks on an unchanged tree after a flash answer (`Run.verified_tree`); docs/hil.md (rfc2217 bridge exposure)
-    - [ ] clang-tidy for esp32-idf, image size
+    - [x] clang-tidy for esp32-idf: `fab-idf-clang-tidy` (esp-clang's clang-tidy only, ~110 MB of 1.9 GB; gcc compile commands with gcc-only flags dropped); sample `failing_clang_tidy` (int64 widening, which cppcheck misses)
     - [x] README, docs/architecture.md, docs/adr/0001-0008
     - [ ] Pi acceptance run SC-1 to SC-18 -> docs/acceptance.md (needs the user)
   - Carried over from Phase 7: clang-tidy for `esp32-idf` (`idf.py clang-check`, esp-clang); per-stack noise globs so delivery never stages `build/` / `target/` even without a `.gitignore`; image size (4.8 GB with every stack; `FAB_STACKS` trims it). From the SC-17 run: the flash plan lists `.elf`/`flasher_args.json` as "written to the board" (only hashed; say "used by the flash"); after a `hil_flash` answer VERIFY re-runs and re-records the non-HIL checks (dedupe, or reuse results for an unchanged snapshot); `esp_rfc2217_server` binds every interface (document, or bind/firewall to the Docker host only).

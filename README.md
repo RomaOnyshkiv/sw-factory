@@ -94,7 +94,7 @@ published to GHCR; see [docs/ci.md](docs/ci.md).
 | `rust` | cargo build and test, rustfmt, clippy `-D warnings`, cargo-audit |
 | `esp32-micropython` | mpy-cross, host pytest, MicroPython unix-port tests, ruff, mypy with board stubs |
 | `esp32-circuitpython` | mpy-cross, host pytest, ruff, mypy with CircuitPython stubs |
-| `esp32-idf` | ESP-IDF v5.5 `idf.py build`, Unity tests on the linux target, cppcheck; firmware `.bin` kept as an artifact |
+| `esp32-idf` | ESP-IDF v5.5 `idf.py build`, Unity tests on the linux target, cppcheck, clang-tidy; firmware `.bin` kept as an artifact |
 | `esp32-platformio` | `pio run`, `pio test -e native`, `pio check` |
 
 Hardware-in-the-loop for ESP32 is described in [docs/hil.md](docs/hil.md). A new language can be

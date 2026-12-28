@@ -11,7 +11,9 @@ Checks:
 - unit: ``fab-idf-host-test host_test``: the ``host_test/`` app, built for ESP-IDF's ``linux``
   target and run on the host; its Unity tests must all pass. A project without it fails this
   check: firmware logic needs host tests too.
-- static: cppcheck over ``main/``, ``components/`` and the host tests.
+- static: cppcheck over ``main/``, ``components/`` and the host tests; then clang-tidy
+  (``fab-idf-clang-tidy``: Espressif's clang-tidy over the firmware build's own sources,
+  clang-analyzer, bugprone and performance checks, or the project's ``.clang-tidy``).
 
 Artifacts (kept after a passing verify): the app ``.bin`` and ``.elf``, the bootloader, the
 partition table and ``flasher_args.json`` (what ``esptool`` needs to flash them).
@@ -43,9 +45,11 @@ ESP-IDF stack rules (ESP-IDF v5.5, C11/C++17, chip from sdkconfig or FAB_ESP32_T
   `linux` target and runs it; every test must pass.
 - Commit `sdkconfig.defaults` (not `build/`, `managed_components/` or `host_test/build-linux/`).
   Component Manager dependencies go in `idf_component.yml` with pinned versions.
-- No warnings (ESP-IDF builds with -Werror=all) and no cppcheck findings.
+- No warnings (ESP-IDF builds with -Werror=all), no cppcheck and no clang-tidy findings
+  (clang-analyzer-*, bugprone-*, performance-*; a project `.clang-tidy` replaces that set).
 - The fabric runs: `idf.py build` (with `-D IDF_TARGET=<chip>` when there is no sdkconfig),
-  `fab-idf-host-test host_test`, `cppcheck` on main/, components/, host_test/main/.
+  `fab-idf-host-test host_test`, `cppcheck` on main/, components/, host_test/main/, then
+  `fab-idf-clang-tidy` on the firmware's own sources.
 - On-board tests (optional) go in `tests/hil/` as pytest-embedded tests (`dut.expect(...)`); the
   fabric runs them only with hardware-in-the-loop enabled and a human's flash approval.
 - Never flash a device, change eFuses, or enable flash encryption / secure boot.
@@ -56,7 +60,7 @@ ESP-IDF stack rules (ESP-IDF v5.5, C11/C++17, chip from sdkconfig or FAB_ESP32_T
 class Esp32IdfProfile:
     id = "esp32-idf"
     noise = ("build/**", "sdkconfig.old")  # idf.py outputs
-    toolchain: tuple[str, ...] = ("idf.py", "fab-idf-host-test", "cppcheck")
+    toolchain: tuple[str, ...] = ("idf.py", "fab-idf-host-test", "cppcheck", "fab-idf-clang-tidy")
 
     def detect(self, workspace: Path) -> bool:
         return _includes_project_cmake(workspace / "CMakeLists.txt")
@@ -95,6 +99,11 @@ class Esp32IdfProfile:
                     "--suppress=unmatchedSuppression",
                     *sources,
                 ),  # fmt: skip
+            ),
+            CheckSpec(
+                name="clang-tidy",
+                kind=CheckKind.STATIC,
+                command=("fab-idf-clang-tidy",),  # reads build/compile_commands.json
             ),
         ]
 
