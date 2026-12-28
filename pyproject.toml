@@ -41,6 +41,7 @@ rust = "fab.stacks.rust:RustProfile"
 esp32-micropython = "fab.stacks.esp32_micropython:Esp32MicropythonProfile"
 esp32-circuitpython = "fab.stacks.esp32_circuitpython:Esp32CircuitpythonProfile"
 esp32-idf = "fab.stacks.esp32_idf:Esp32IdfProfile"
+esp32-platformio = "fab.stacks.esp32_platformio:Esp32PlatformioProfile"
 
 [dependency-groups]
 dev = [
@@ -99,6 +100,7 @@ markers = [
     "stack_esp32_micropython: runs mpy-cross, the MicroPython unix port, pytest, ruff, mypy on samples",
     "stack_esp32_circuitpython: runs CircuitPython mpy-cross, pytest, ruff, mypy on sample projects",
     "stack_esp32_idf: runs ESP-IDF (idf.py build, linux-target Unity tests, cppcheck) on samples",
+    "stack_esp32_platformio: runs PlatformIO (pio run, pio test -e native, pio check) on samples",
 ]
 
 [tool.coverage.run]
