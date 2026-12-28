@@ -173,6 +173,8 @@ class Destination(_Model):
 class Task(_Model):
     id: Id
     short_name: str = Field(min_length=1)
+    summary: str | None = None
+    """The submitter's ``--summary``, if any: the branch name is made from it (SPEC §2)."""
     source: Source
     destination: Destination
     owner: str = Field(min_length=1)
@@ -205,6 +207,7 @@ class Task(_Model):
         now: datetime | None = None,
     ) -> Self:
         ts = now or utc_now()
+        given = summary.strip() if summary and summary.strip() else None
         if summary is None:
             summary = (
                 PurePosixPath(source.ref).stem.replace("-", " ")
@@ -214,6 +217,7 @@ class Task(_Model):
         return cls(
             id=new_id("t"),
             short_name=short_name(summary, jira_key=source.jira_key),
+            summary=given,
             source=source,
             destination=destination,
             owner=owner,

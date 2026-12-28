@@ -40,6 +40,19 @@ class CheckSpec(BaseModel):
     """``None`` = the runner's default (``FAB_STAGE_TIMEOUT_MIN``)."""
 
 
+@dataclass(frozen=True)
+class HilSteps:
+    """What a profile's optional ``hil(workspace, port)`` hook returns (SPEC §2a, T31).
+
+    ``checks`` (kind ``hil``) write to the board and test on it; ``files`` are everything they
+    put on it. The engine shows both, with sha256s, in the ``hil_flash`` approval and runs the
+    checks only for exactly what was approved.
+    """
+
+    checks: list[CheckSpec]
+    files: list[Path]
+
+
 @runtime_checkable
 class StackProfile(Protocol):
     id: str

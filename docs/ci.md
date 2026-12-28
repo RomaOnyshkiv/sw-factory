@@ -17,6 +17,7 @@ scripts/ci.sh unit          # pytest tests/unit + coverage -> reports/
 scripts/ci.sh integration   # pytest tests/integration; exit 3 if Docker is unavailable
 scripts/ci.sh images        # docker build both images for this machine's arch (fab-*:local, fab-*:$IMAGE_TAG)
 scripts/ci.sh smoke         # fab --deploy docker + a whole task through the stack (FAB_DOCKER_TESTS=1)
+scripts/stack-tests.sh [marker]  # tests/stacks inside the goose image, e.g. stack_java (also a job in images.yml)
 scripts/ci.sh push          # tag + push ghcr.io/<owner>/fab-*:$PUSH_TAG-<arch> (GHCR_USER/GHCR_TOKEN/GHCR_OWNER)
 ```
 

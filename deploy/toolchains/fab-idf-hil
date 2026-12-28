@@ -1,0 +1,20 @@
+#!/bin/bash
+# fab-idf-hil PORT CHIP: hardware-in-the-loop for ESP-IDF (T31), run only after a hil_flash
+# approval. pytest-embedded flashes the app already built in build/ to the board on PORT (a
+# device path or an rfc2217:// URL) and runs tests/hil against it. eFuses and secure boot are
+# never touched. (No `set -u`: ESP-IDF's export.sh reads unset variables.)
+set -eo pipefail
+[ $# -eq 2 ] || { echo "usage: fab-idf-hil PORT CHIP" >&2; exit 2; }
+port=$1
+chip=$2
+IDF_PATH=${IDF_PATH:-/opt/esp-idf}
+log=$(mktemp)
+if ! . "$IDF_PATH/export.sh" >"$log" 2>&1; then
+  cat "$log" >&2
+  rm -f "$log"
+  echo "fab: loading the ESP-IDF environment failed" >&2
+  exit 1
+fi
+rm -f "$log"
+exec python -m pytest tests/hil -p no:cacheprovider --embedded-services esp,idf \
+  --target "$chip" --port "$port" --app-path "$PWD" --build-dir build

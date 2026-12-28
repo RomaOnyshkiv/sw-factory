@@ -29,6 +29,8 @@ NOISE_GLOBS = (
     "**/.ruff_cache/**",
     "**/.gradle/**",
     "**/.pio/**",
+    "**/managed_components/**",  # ESP-IDF Component Manager downloads
+    "**/build-linux/**",  # ESP-IDF host-test builds (fab-idf-host-test)
 )
 FALLBACK_IDENTITY = ("-c", "user.name=fab", "-c", "user.email=fab@localhost")
 SNAPSHOT_INDEX = "fab-snapshot.index"

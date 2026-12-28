@@ -120,6 +120,19 @@ def test_branch_names_fall_back_when_the_title_has_no_words() -> None:
     assert branch_for(jira, "ABC-12 Add user login") == "feature/ABC-12-add_user_login"
 
 
+def test_a_given_summary_names_the_branch() -> None:
+    task = Task.new(
+        source=Source.prompt("ESP-IDF app for a classic ESP32 devkit: blink GPIO2"),
+        destination=Destination.local("/srv/fw"),
+        owner="roma",
+        summary="esp32 blink with hil test",
+    )
+    assert branch_for(task, "ESP-IDF app for a classic ESP32 devkit") == (
+        "feature/esp32_blink_with_hil_test"
+    )
+    assert task_for(Path("/srv/app")).summary is None  # no --summary: the title names it
+
+
 async def test_branch_suffixes_run_out(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

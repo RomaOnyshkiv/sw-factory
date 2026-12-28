@@ -39,6 +39,8 @@ RUN apt-get update \
 
 FROM ${PYTHON_IMAGE}
 ARG FAB_STACKS=
+# ESP-IDF chips to install compilers for (ESP-IDF install.sh syntax: esp32,esp32s3,esp32c3 or all)
+ARG FAB_IDF_TARGETS=esp32
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates curl libxcb1 libdbus-1-3 \
  && rm -rf /var/lib/apt/lists/* \
@@ -49,15 +51,38 @@ RUN apt-get update \
 COPY --from=uv /uv /uvx /usr/local/bin/
 COPY --from=goose /usr/local/bin/goose /usr/local/bin/goose
 COPY --from=runner /opt/runner /opt/runner
-COPY deploy/toolchains/ /opt/toolchains/
 COPY --chmod=0755 deploy/docker/goose-entrypoint.sh /usr/local/bin/goose-entrypoint
-RUN FAB_STACKS="${FAB_STACKS}" sh /opt/toolchains/install.sh
+# ESP-IDF first, in its own layer: it is the heaviest and changes least, so editing another
+# toolchain does not download it again.
+COPY deploy/toolchains/install.sh deploy/toolchains/esp32-idf.sh deploy/toolchains/fab-idf-* \
+  /opt/toolchains/
+RUN FAB_STACKS="${FAB_STACKS}" FAB_IDF_TARGETS="${FAB_IDF_TARGETS}" \
+    sh /opt/toolchains/install.sh --only esp32-idf
+COPY deploy/toolchains/ /opt/toolchains/
+RUN FAB_STACKS="${FAB_STACKS}" sh /opt/toolchains/install.sh --except esp32-idf
 ENV PATH=/usr/local/bin:/usr/bin:/bin \
     PYTHONUNBUFFERED=1 \
     HOME=/home/fab \
     XDG_CACHE_HOME=/cache \
     UV_CACHE_DIR=/cache/uv \
     UV_PYTHON_DOWNLOADS=never \
+    JAVA_HOME=/opt/java/jdk-21 \
+    MAVEN_ARGS="-B -ntp -Dmaven.repo.local=/cache/m2" \
+    GRADLE_USER_HOME=/cache/gradle \
+    RUSTUP_HOME=/opt/rustup \
+    CARGO_HOME=/cache/cargo \
+    CARGO_TERM_COLOR=never \
+    NPM_CONFIG_CACHE=/cache/npm \
+    COREPACK_HOME=/cache/corepack \
+    npm_config_store_dir=/cache/pnpm-store \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    npm_config_update_notifier=false \
+    IDF_PATH=/opt/esp-idf \
+    IDF_TOOLS_PATH=/opt/espressif \
+    IDF_COMPONENT_CACHE_PATH=/cache/idf-components \
+    PLATFORMIO_CORE_DIR=/cache/platformio \
+    PLATFORMIO_SETTING_ENABLE_TELEMETRY=No \
+    PLATFORMIO_SETTING_CHECK_PLATFORMIO_INTERVAL=0 \
     GOOSE_DISABLE_KEYRING=1 \
     FAB_WORKSPACE_ROOT=/workspaces \
     FAB_GOOSE_BIN=goose

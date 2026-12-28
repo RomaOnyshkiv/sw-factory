@@ -67,19 +67,26 @@ def run_dir(root: Path, task_id: str, run_id: str) -> Path:
 
 
 def init_fab_dir(workspace: Path) -> Path:
-    """Create ``.fab/`` with a ``.gitignore`` so the fabric's files are never committed."""
+    """Create ``.fab/`` with a ``.gitignore`` so the fabric's files are never committed.
+
+    The one exception is ``.fab/stack``, a project's own stack marker (SPEC §3a).
+    """
     fab = workspace / FAB_DIR
     fab.mkdir(parents=True, exist_ok=True)
     ignore = fab / ".gitignore"
     if not ignore.exists():
-        ignore.write_text("# fab working files: never committed\n*\n")
+        ignore.write_text(
+            "# fab working files: never committed (except the stack marker)\n*\n!stack\n"
+        )
     return fab
 
 
 def branch_for(task: Task, title: str) -> str:
+    """``--summary`` if given, else the requirements' title, else the task's short name."""
     key = task.source.jira_key
     summary = title.removeprefix(key).strip(" :-") if key else title
-    for candidate in (summary, task.short_name):
+    given = [task.summary] if task.summary else []
+    for candidate in (*given, summary, task.short_name):
         try:
             return branch_name(candidate, jira_key=key)
         except ValueError:

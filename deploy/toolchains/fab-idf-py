@@ -1,0 +1,14 @@
+#!/bin/bash
+# idf.py with the ESP-IDF environment loaded (installed as /usr/local/bin/idf.py by esp32-idf.sh).
+# export.sh's own chatter is hidden unless it fails. (No `set -u`: export.sh reads unset vars.)
+set -eo pipefail
+IDF_PATH=${IDF_PATH:-/opt/esp-idf}
+log=$(mktemp)
+if ! . "$IDF_PATH/export.sh" >"$log" 2>&1; then
+  cat "$log" >&2
+  rm -f "$log"
+  echo "fab: loading the ESP-IDF environment failed" >&2
+  exit 1
+fi
+rm -f "$log"
+exec python "$IDF_PATH/tools/idf.py" "$@"

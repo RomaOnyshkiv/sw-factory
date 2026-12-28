@@ -86,6 +86,9 @@ class ToyProfile:
     def prompt_context(self) -> str:
         return "toy stack rules"
 
+    def artifacts(self, workspace: Path) -> list[Path]:
+        return [workspace / "app.py", workspace / "dist" / "missing.bin"]  # "firmware" (T29)
+
 
 def script(passing: bool, what: str) -> str:
     if passing:
@@ -212,6 +215,7 @@ def checkpointer(mongo_url: str, db: Db) -> Iterator[MongoDBSaver]:
 
 @dataclass
 class Harness:
+    workspace_root: Path
     db: Db
     engine: Engine
     stages: Wired
@@ -263,12 +267,14 @@ def make_harness(db: Db, checkpointer: MongoDBSaver, tmp_path: Path) -> Any:
                 "build": BuildStage(
                     repos, intake, executor, max_fix_attempts=max_fix_attempts, checks=runner
                 ),
-                "verify": VerifyStage(repos, intake, checks=runner),
+                "verify": VerifyStage(
+                    repos, intake, checks=runner, workspace_root=tmp_path / "workspaces"
+                ),
                 "fix": fix,
             }
         )
         engine = Engine(repos, checkpointer, stages, max_fix_attempts=max_fix_attempts)
-        return Harness(db, engine, stages, fix, goose)
+        return Harness(tmp_path / "workspaces", db, engine, stages, fix, goose)
 
     return make
 
@@ -294,6 +300,12 @@ async def test_passes_first_time(make_harness: Any) -> None:
         ("static", CheckKind.STATIC, True),
     ]  # every check, in CHECK_ORDER; HIL stays off
     assert all(c.duration_s >= 0 and c.command for c in run.checks)
+    # the profile's build artifacts are kept outside the workspace, where the API serves them
+    [kept] = run.artifacts
+    assert kept.name == "app.py" and kept.size > 0 and len(kept.sha256) == 64
+    task = await h.repos.tasks.get(run.task_id)
+    expected = (h.workspace_root / task.id / f"{run.id}.artifacts" / "app.py").resolve()
+    assert Path(kept.path) == expected and expected.is_file()
 
 
 async def test_passes_on_the_second_attempt(make_harness: Any) -> None:

@@ -7,7 +7,7 @@ Graph::
                    |                                +-> fix | fail          (scope ok / denied)
                    +-> request_human (plan approval)
     build -+-> request_human | verify
-    verify -+-> deliver | fix | fail (fix attempts exhausted)
+    verify -+-> deliver | fix | fail (fix attempts exhausted) | request_human (hil_flash)
     fix -+-> request_human (clarification / scope expansion) | verify
     deliver -> END        fail -> END
 
@@ -43,19 +43,33 @@ from fab.domain.models import (
 from fab.domain.transitions import HUMAN_WAIT, TERMINAL, waiting_status_for
 from fab.engine.cancel import CancelBoard
 from fab.engine.results import (
+    APPROVE,
+    REJECT,
     Done,
+    NeedFlashApproval,
     NeedInput,
     NeedScopeApproval,
     StageContext,
     StageFailed,
     Stages,
+    decode_decision,
+    encode_decision,
 )
 from fab.logging import run_context
 
 log = logging.getLogger("fab.engine")
 
-APPROVE = "approve"
-REJECT = "reject"
+__all__ = [
+    "APPROVE",
+    "REJECT",
+    "Engine",
+    "EngineError",
+    "Pending",
+    "RunOutcome",
+    "after_answer",
+    "decode_decision",
+    "encode_decision",
+]
 CANCELLED_ANSWER = "cancelled"
 
 
@@ -102,19 +116,6 @@ class RunOutcome:
     run_id: str
     status: Status
     interaction: Interaction | None
-
-
-def encode_decision(approved: bool, comment: str | None) -> str:
-    if approved:
-        return APPROVE
-    return f"{REJECT}: {comment.strip()}" if comment and comment.strip() else REJECT
-
-
-def decode_decision(answer: str) -> tuple[bool, str | None]:
-    if answer == APPROVE:
-        return True, None
-    _, _, comment = answer.partition(":")
-    return False, comment.strip() or None
 
 
 class Engine:
@@ -351,6 +352,17 @@ class Engine:
             report = await self.stages.verify(self._context(state, Stage.VERIFY))
         except Exception as exc:  # noqa: BLE001
             return self._crash(Stage.VERIFY, exc)
+        if isinstance(report, NeedFlashApproval):  # the stage stays open while the human decides
+            return {
+                "route": "request",
+                "resumed": None,
+                "request": {
+                    "kind": InteractionKind.HIL_FLASH.value,
+                    "stage": Stage.VERIFY.value,
+                    "questions": [],
+                    "context": report.plan,
+                },
+            }
         outcome = StageOutcome.SUCCEEDED if report.passed else StageOutcome.FAILED
         await self.repos.runs.end_stage(state["run_id"], Stage.VERIFY, outcome)
         if report.passed:
@@ -480,7 +492,7 @@ class Engine:
         g.add_edge(START, "plan")
         g.add_conditional_edges("plan", _route, ["request_human", "fail"])
         g.add_conditional_edges("build", _route, ["request_human", "verify", "fail"])
-        g.add_conditional_edges("verify", _route, ["deliver", "fix", "fail"])
+        g.add_conditional_edges("verify", _route, ["request_human", "deliver", "fix", "fail"])
         g.add_conditional_edges("fix", _route, ["request_human", "verify", "fail"])
         g.add_conditional_edges("deliver", _route, [END, "fail"])
         g.add_edge("fail", END)
@@ -508,7 +520,7 @@ def after_answer(pending: Pending, answer: str) -> RunState:
             if approved
             else {"route": "fail", "error": f"scope expansion denied: {comment or 'no reason'}"}
         )
-    else:  # HIL_FLASH: VERIFY resumes and reads the decision (wired in T31)
+    else:  # HIL_FLASH: VERIFY runs again and reads the decision for its flash plan (T31)
         update["route"] = "verify"
     return update
 

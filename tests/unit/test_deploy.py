@@ -415,3 +415,32 @@ def test_k8s_pulls_and_imports_published_images(ready: Settings, tmp_path: Path)
         "newName": "ghcr.io/romaonyshkiv/fab-goose",
         "newTag": "v0.2.0",
     } in (written["images"])
+
+
+@pytest.mark.parametrize(
+    ("enabled", "port", "expected"),
+    [
+        (True, "/dev/ttyUSB0", ["compose.hil.yaml"]),
+        (True, "rfc2217://host.docker.internal:4000", []),  # a network port needs no device
+        (False, None, []),
+    ],
+)
+def test_hil_device_passthrough_only_for_a_local_device(
+    ready: Settings, tmp_path: Path, enabled: bool, port: str | None, expected: list[str]
+) -> None:
+    settings = ready.model_copy(update={"hil_enabled": enabled, "hil_port": port})
+    run = Recorder()
+    deploy(settings, "docker", env_files=[], run=run, echo=lambda _: None,
+           compose=tmp_path / "compose.yaml")  # fmt: skip
+    [(cmd, _)] = run.calls
+    files = [Path(cmd[i + 1]).name for i, arg in enumerate(cmd) if arg == "-f"]
+    assert files == ["compose.yaml", *expected]
+
+
+def test_the_hil_compose_file_passes_the_device_through() -> None:
+    import yaml
+
+    hil = yaml.safe_load((find_checkout() / "deploy/docker/compose.hil.yaml").read_text())
+    goose = hil["services"]["goose"]
+    assert goose["devices"][0].endswith(":${FAB_HIL_PORT}")
+    assert goose["group_add"] == ["${FAB_HIL_GID:-20}"]

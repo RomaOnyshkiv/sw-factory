@@ -51,12 +51,38 @@ class VerifyReport:
     report: str = ""
 
 
+@dataclass(frozen=True)
+class NeedFlashApproval:
+    """VERIFY passed every other check and would now write to the board (SPEC §2a, T31)."""
+
+    plan_id: str
+    plan: str
+
+
+APPROVE = "approve"
+REJECT = "reject"
+
+
+def encode_decision(approved: bool, comment: str | None) -> str:
+    """How an approve/reject answer is stored on an interaction."""
+    if approved:
+        return APPROVE
+    return f"{REJECT}: {comment.strip()}" if comment and comment.strip() else REJECT
+
+
+def decode_decision(answer: str) -> tuple[bool, str | None]:
+    if answer == APPROVE:
+        return True, None
+    _, _, comment = answer.partition(":")
+    return False, comment.strip() or None
+
+
 class Stages(Protocol):
     """Stage implementations plugged into the graph (goose-backed from T9 on)."""
 
     async def plan(self, ctx: StageContext) -> Done | NeedInput: ...
     async def build(self, ctx: StageContext) -> Done | NeedInput: ...
-    async def verify(self, ctx: StageContext) -> VerifyReport: ...
+    async def verify(self, ctx: StageContext) -> VerifyReport | NeedFlashApproval: ...
     async def fix(self, ctx: StageContext) -> Done | NeedInput | NeedScopeApproval: ...
     async def deliver(self, ctx: StageContext) -> Done: ...
     async def cleanup(self, ctx: StageContext) -> None:

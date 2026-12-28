@@ -182,32 +182,38 @@
 
 Each stack task contains its profile, toolchain installer, `passing`/`failing` sample projects, and stack tests (marker `stack_<id>`, run in the goose image).
 
-- [ ] **T25: java** (M). Maven and Gradle wrappers, JUnit 5, failsafe, spotbugs/checkstyle; JDK 21.
+- [x] **T25: java** (M). Maven and Gradle wrappers, JUnit 5, failsafe, spotbugs/checkstyle; JDK 21.
   - Acceptance: detects `pom.xml` and `build.gradle(.kts)`; the passing samples are green; the failing samples are caught by the right check.
   - Verify: `docker compose run --rm goose pytest tests/stacks -m stack_java`
   - Deps: T22 · Files: `src/fab/stacks/java.py`, `deploy/toolchains/java.sh`, `tests/fixtures/sample_projects/java/*`, `tests/stacks/test_java.py`
-- [ ] **T26: node** (M). Package manager from the lockfile, jest/vitest, eslint, tsc, audit, optional Playwright.
+  - Done (2026-12-26): Maven (wins if both) or Gradle, wrapper when executable; checks: build, unit, integration (failsafe `*IT` / `integrationTest` if defined), then the project's own Checkstyle and SpotBugs (a bundled Checkstyle 9.3 cannot parse Java 21, so the project pins versions; goose is told how). Goose image: Temurin 21.0.13.1, Maven 3.9.16, Gradle 9.9.4, all checksum-pinned; caches on `/cache`. `scripts/stack-tests.sh [marker]` runs `tests/stacks` inside the goose image (new `stack-tests` job in images.yml): 12 passed (python + java); each failing sample fails exactly its check (unit, checkstyle, spotbugs, gradle test).
+- [x] **T26: node** (M). Package manager from the lockfile, jest/vitest, eslint, tsc, audit, optional Playwright.
   - Acceptance: npm, pnpm and yarn are each detected from their lockfile; the passing samples are green; the failing samples are caught by the right check.
   - Verify: `... -m stack_node` · Deps: T22 · Files: `stacks/node.py`, `toolchains/node.sh`, samples, test
-- [ ] **T27: rust** (S). build, test, fmt, clippy `-D warnings`, cargo-audit.
+  - Done (2026-12-26): Node 24.24.0 (checksum-pinned) with npm and corepack; pnpm/yarn run as `corepack <pm>` at the project's `packageManager` version, so nothing else is installed. Caches (npm, corepack, pnpm store) on `/cache`. Samples: npm TypeScript (passing, failing unit, failing tsc, failing lint), pnpm with an integration suite, Yarn 4; stack tests 18 passed in the goose image (python + java + node). A failing build stops later checks (existing runner rule), so tsc as the build script fails at `build`.
+- [x] **T27: rust** (S). build, test, fmt, clippy `-D warnings`, cargo-audit.
   - Acceptance: detects `Cargo.toml`; the passing sample is green; the failing samples are caught by the right check (tests, clippy, fmt).
   - Verify: `... -m stack_rust` · Deps: T22 · Files: `stacks/rust.py`, `toolchains/rust.sh`, samples, test
-- [ ] **T28: esp32-micropython + esp32-circuitpython** (M). mpy-cross, host pytest with stubs, the micropython unix port, ruff and mypy with stubs.
+  - Done (2026-12-26): rustup 1.29.4 + Rust 1.101.0 (minimal, clippy, rustfmt) read-only in /opt/rustup, gcc as the linker, cargo-audit 0.23.0 prebuilt (no upstream checksums; sha256 pinned at download). CARGO_HOME=/cache/cargo (registry, advisory DB). Samples: passing (lib + bin + tests/), unlocked binary-only workspace, failing unit/clippy/fmt; stack tests 23 passed (python + java + node + rust). The goose image is now 2.86 GB.
+- [x] **T28: esp32-micropython + esp32-circuitpython** (M). mpy-cross, host pytest with stubs, the micropython unix port, ruff and mypy with stubs.
   - Acceptance: both profiles are detected; a syntax error is caught by the mpy-cross check; a failing host test is caught.
   - Verify: `... -m "stack_esp32_micropython or stack_esp32_circuitpython"` · Deps: T22 · Files: `stacks/esp32_micropython.py`, `stacks/esp32_circuitpython.py`, `toolchains/esp32-micropython.sh`, `toolchains/esp32-circuitpython.sh`, samples, test
-- [ ] **T29: esp32-idf (default C/C++)** (M). ESP-IDF v5.x, `idf.py build` for `FAB_ESP32_TARGET`, Unity host/linux-target or QEMU tests, cppcheck and clang-tidy, `.bin`/`.elf` artifacts recorded with sha256.
+  - Done (2026-12-26): MicroPython 1.29.0 built from the checksum-pinned release tarball (mpy-cross + unix port without FFI/TLS/btree), unittest from its bundled micropython-lib, ESP32 stubs at /opt/micropython/stubs with a mypy.ini (stub errors silenced); CircuitPython 11.0.1 static mpy-cross (no upstream checksums; sha256 pinned at download). Helpers `fab-mpy-compile`, `fab-mpy-test` + `fab_unix_runner.py` (exit 1 on any failure or no tests). Registry: `.fab/stack` pins the stack, `supersedes` drops `python`. Repo ruff now skips `tests/fixtures/sample_projects`. Stack tests: 7 passed (syntax error -> mpy-cross, host test, unix-port test).
+- [x] **T29: esp32-idf (default C/C++)** (M). ESP-IDF v5.x, `idf.py build` for `FAB_ESP32_TARGET`, Unity host/linux-target or QEMU tests, cppcheck and clang-tidy, `.bin`/`.elf` artifacts recorded with sha256.
   - Acceptance: the build produces an artifact that can be downloaded via the API (part of SC-15); a failing Unity test is caught; it works on the Pi (arm64).
   - Verify: `... -m stack_esp32_idf` (on the Mac and the Pi) · Deps: T22, T15 · Files: `stacks/esp32_idf.py`, `toolchains/esp32-idf.sh`, `engine/artifacts.py`, samples, test
-- [ ] **T30: esp32-platformio** (S). `pio run`, `pio test -e native`, `pio check`.
+  - Done (2026-12-27): ESP-IDF v5.5.7 cloned by tag with submodules (commit pinned and checked, retried on network errors), compilers for `FAB_IDF_TARGETS` (build arg, default esp32) via ESP-IDF's install.sh (sha256-checked), cmake/ninja/cppcheck from Debian, in its own image layer (`install.sh --only/--except`). Wrappers `idf.py` (environment loaded) and `fab-idf-host-test`. `engine/artifacts.py` + VERIFY keep profile artifacts. Stack tests 4 passed on arm64 (firmware + artifacts, broken build, failing Unity test, cppcheck memleak). Not done: clang-tidy (`idf.py clang-check` needs esp-clang, ~+0.5 GB) -> T33; per-stack noise globs for delivery (`build/`, `target/`) -> T33. Goose image now 4.8 GB with every stack. Still to do on the Pi itself (Checkpoint 7).
+- [x] **T30: esp32-platformio** (S). `pio run`, `pio test -e native`, `pio check`.
   - Acceptance: detects `platformio.ini`; native tests run; a failing check is caught.
   - Verify: `... -m stack_esp32_platformio` · Deps: T22 · Files: `stacks/esp32_platformio.py`, `toolchains/esp32-platformio.sh`, samples, test
+  - Done (2026-12-27): PlatformIO Core 6.2.0 (wheel sha256 pinned) in /opt/platformio; PLATFORMIO_CORE_DIR=/cache/platformio. Envs read from platformio.ini (configparser, `[env]` inheritance for platform). Findings: `pio check` covers only `src/` by default (fab adds `lib/`, `include/`), and `--fail-on-defect` matches one severity exactly (fab names high and medium). espressif32@9.0.0 + Arduino builds on arm64. Stack tests 3 passed (firmware + artifacts, failing native test, new[] leak). Supersedes esp32-idf.
 
-- [ ] **T31: ESP32 HIL (`hil_flash`)** (M)
+- [x] **T31: ESP32 HIL (`hil_flash`)** (M): done. SC-17 passed on the real ESP32 on 2026-12-28 (docker mode on macOS via an `esp_rfc2217_server` bridge; task t_d8zeecfh: plan approval, then flash plan approval, then `hil pytest-embedded` passed in 52 s)
   - Acceptance: with `FAB_HIL_ENABLED` and `FAB_HIL_PORT`, VERIFY raises a `hil_flash` interrupt before any flash; after approval it flashes and runs the HIL tests for idf (`pytest-embedded`), micropython (`mpremote`) and circuitpython, and records a `hil` check; nothing ever touches eFuses or secure boot (refused at the argument level); compose has device passthrough and k3d has an experimental privileged pod.
   - Verify: `uv run pytest tests/integration/test_hil_gate.py` (mocked), plus a **manual SC-17 run on the attached ESP32**
   - Deps: T28, T29 · Files: `src/fab/engine/hil.py`, `engine/nodes/verify.py`, `deploy/docker/compose.hil.yaml`, `deploy/k8s/overlays/hil/*`, tests
 
-- [ ] **T32: External stack plug-in proof** (S)
+- [x] **T32: External stack plug-in proof** (S): done. The wheel is built with uv/hatchling and installed with `--target` into a temp dir, never into the project env. `fab --stacks` (subprocess with PYTHONPATH) and `GET /stacks` list `go`; detection and check planning work; the installer ships in the wheel. docs/adding-a-stack.md is written
   - Acceptance: a test package `fab-stack-go-dummy` with its own entry point and installer shows up in `fab --stacks` and `GET /stacks` with no engine changes (SC-16); `docs/adding-a-stack.md` is written.
   - Verify: `uv run pytest tests/integration/test_stack_plugin.py`
   - Deps: T7 · Files: `tests/fixtures/fab_stack_go_dummy/*`, `docs/adding-a-stack.md`, test
@@ -222,5 +228,6 @@ Each stack task contains its profile, toolchain installer, `passing`/`failing` s
   - Acceptance: coverage ≥ 85 % gate in CI (engine at 100 % branch coverage); bandit clean; a redaction test over all sinks; README, `docs/architecture.md` and ADRs for the key decisions; a full run of SC-1 to SC-18 on the Raspberry Pi in docker mode, with the results noted in `docs/acceptance.md`.
   - Verify: `uv run pytest --cov=fab --cov-fail-under=85`; manual acceptance checklist
   - Deps: all · Files: `README.md`, `docs/*`, `.github/workflows/ci.yml`
+  - Carried over from Phase 7: clang-tidy for `esp32-idf` (`idf.py clang-check`, esp-clang); per-stack noise globs so delivery never stages `build/` / `target/` even without a `.gitignore`; image size (4.8 GB with every stack; `FAB_STACKS` trims it). From the SC-17 run: the flash plan lists `.elf`/`flasher_args.json` as "written to the board" (only hashed; say "used by the flash"); after a `hil_flash` answer VERIFY re-runs and re-records the non-HIL checks (dedupe, or reuse results for an unchanged snapshot); `esp_rfc2217_server` binds every interface (document, or bind/firewall to the Docker host only).
 
 ### ✅ Checkpoint 8: every success criterion met. Tag `v0.1.0`

@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 
 from fab.db.repos import Repos
-from fab.domain.enums import CheckKind
-from fab.engine import test_guard
+from fab.domain.enums import CheckKind, InteractionKind
+from fab.engine import artifacts, hil, test_guard
 from fab.engine.checks import CheckRunner, LocalCheckRunner, run_all
 from fab.engine.nodes.common import (
     failure_report,
@@ -22,19 +23,37 @@ from fab.engine.nodes.common import (
     workspace_of,
 )
 from fab.engine.nodes.intake import Intake
-from fab.engine.results import StageContext, VerifyReport
-from fab.stacks.base import ordered
+from fab.engine.results import (
+    NeedFlashApproval,
+    StageContext,
+    StageFailed,
+    VerifyReport,
+    decode_decision,
+)
+from fab.stacks.base import StackProfile, ordered
 
 log = logging.getLogger("fab.checks")
 
 
 class VerifyStage:
-    def __init__(self, repos: Repos, intake: Intake, *, checks: CheckRunner | None = None) -> None:
+    def __init__(
+        self,
+        repos: Repos,
+        intake: Intake,
+        *,
+        checks: CheckRunner | None = None,
+        workspace_root: Path | None = None,
+        hil_port: str | None = None,
+    ) -> None:
         self.repos = repos
         self.intake = intake
         self.checks = checks or LocalCheckRunner()
+        self.workspace_root = workspace_root
+        """Where build artifacts are kept (``FAB_WORKSPACE_ROOT``); ``None`` = not collected."""
+        self.hil_port = hil_port
+        """``FAB_HIL_PORT`` when ``FAB_HIL_ENABLED``; ``None`` = no hardware-in-the-loop."""
 
-    async def __call__(self, ctx: StageContext) -> VerifyReport:
+    async def __call__(self, ctx: StageContext) -> VerifyReport | NeedFlashApproval:
         task = await self.repos.tasks.get(ctx.task_id)
         run = await self.repos.runs.get(ctx.run_id)
         workspace = workspace_of(run)
@@ -55,7 +74,68 @@ class VerifyStage:
         raise_if_cancelled(ctx.cancel)
         problems = await asyncio.to_thread(test_guard.check, workspace)
 
-        if all(check.passed for check in checks) and not problems:
-            names = ", ".join(check.name for check in checks)
-            return VerifyReport(True, f"All {len(checks)} checks passed: {names}")
-        return VerifyReport(False, failure_report(checks, problems))
+        if not all(check.passed for check in checks) or problems:
+            return VerifyReport(False, failure_report(checks, problems))
+
+        notes: list[str] = []
+        if self.hil_port is not None:
+            try:
+                plan = await asyncio.to_thread(hil.plan_for, profile, workspace, self.hil_port)
+            except hil.HilRefused as exc:
+                raise StageFailed(str(exc)) from exc
+            if plan is not None:
+                decision = await self._decision(run.id, plan.id)
+                if decision is None:  # nothing touches the board before a human approves
+                    return NeedFlashApproval(plan.id, plan.describe())
+                approved, comment = decision
+                if not approved:
+                    notes.append(f"HIL skipped: flash declined ({comment or 'no reason'})")
+                else:
+                    hil_checks = await run_all(
+                        self.checks,
+                        list(plan.checks),
+                        workspace,
+                        on_output=lambda line: log.debug("%s", line),
+                        cancel=ctx.cancel,
+                    )
+                    for check in hil_checks:
+                        await self.repos.runs.add_check(run.id, check)
+                    raise_if_cancelled(ctx.cancel)
+                    checks = [*checks, *hil_checks]
+                    if not all(check.passed for check in hil_checks):
+                        return VerifyReport(False, failure_report(checks, []))
+
+        names = ", ".join(check.name for check in checks)
+        kept = await self._keep_artifacts(profile, workspace, task.id, run.id)
+        if kept:
+            notes.append(f"artifacts: {', '.join(kept)}")
+        suffix = "".join(f"; {note}" for note in notes)
+        return VerifyReport(True, f"All {len(checks)} checks passed: {names}{suffix}")
+
+    async def _decision(self, run_id: str, plan_id: str) -> tuple[bool, str | None] | None:
+        """The human's answer to *this* flash plan, if the latest one was about it."""
+        last = await self.repos.interactions.last_answered(run_id, InteractionKind.HIL_FLASH)
+        if last is None or last.answer is None or hil.approved_plan_id(last.context) != plan_id:
+            return None
+        return decode_decision(last.answer)
+
+    async def _keep_artifacts(
+        self, profile: StackProfile, workspace: Path, task_id: str, run_id: str
+    ) -> list[str]:
+        """Copy the profile's build artifacts out of the workspace and record them on the run."""
+        if self.workspace_root is None:
+            return []
+        files = await asyncio.to_thread(artifacts.wanted, profile, workspace)
+        if not files:
+            return []
+        run = await self.repos.runs.get(run_id)
+        dest = artifacts.artifacts_dir(self.workspace_root, task_id, run_id)
+        recorded = await asyncio.to_thread(
+            artifacts.collect, files, dest, taken=[a.name for a in run.artifacts]
+        )
+        for artifact in recorded:
+            await self.repos.runs.add_artifact(run_id, artifact)
+            log.info(
+                "artifact %s (%d bytes, sha256 %s)", artifact.name, artifact.size, artifact.sha256
+            )
+        return [a.name for a in recorded]

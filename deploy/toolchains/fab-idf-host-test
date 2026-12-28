@@ -1,0 +1,21 @@
+#!/bin/bash
+# fab-idf-host-test [app dir]: build an ESP-IDF test app (default host_test/) for the linux
+# target and run it on the host. The app runs Unity tests and exits with the failure count.
+# Passes only if the program exits 0 and Unity reports "N Tests 0 Failures". Build files and the
+# generated sdkconfig stay in <app>/build-linux.
+set -euo pipefail
+app=${1:-host_test}
+build="$app/build-linux"
+idf.py -C "$app" -B "$build" -D IDF_TARGET=linux -D SDKCONFIG="$PWD/$build/sdkconfig" \
+  --preview build
+elf=$(find "$build" -maxdepth 1 -name '*.elf' | head -1)
+[ -n "$elf" ] || { echo "fab: no .elf built in $build" >&2; exit 1; }
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+set +e
+timeout "${FAB_HOST_TEST_TIMEOUT_S:-300}" "$elf" 2>&1 | tee "$log"
+status=${PIPESTATUS[0]}
+set -e
+summary=$(grep -E '^[0-9]+ Tests [0-9]+ Failures [0-9]+ Ignored' "$log" | tail -1 || true)
+echo "fab: exit $status; ${summary:-no Unity summary}"
+[ "$status" -eq 0 ] && [[ "$summary" =~ ^[1-9][0-9]*\ Tests\ 0\ Failures ]]

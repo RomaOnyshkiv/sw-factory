@@ -1,0 +1,9 @@
+#!/bin/sh
+# fab-mpy-test [dir]: run every test_*.py under dir (default tests/unix) on the MicroPython unix
+# port, from the project root, through fab_unix_runner.py (esp32-micropython stack).
+set -eu
+dir=${1:-tests/unix}
+files=$(find "$dir" -type f -name 'test_*.py' | sort)
+[ -n "$files" ] || { echo "no test_*.py under $dir" >&2; exit 1; }
+# shellcheck disable=SC2086  # one path per word; test file names have no spaces
+exec micropython /usr/lib/micropython/fab_unix_runner.py $files

@@ -79,6 +79,14 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
 
+  stack-tests:
+    name: stack tests in the goose image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the goose image and run tests/stacks inside it (the real toolchains)
+        run: scripts/stack-tests.sh
+
   docker-smoke:
     name: docker smoke (SC-9)
     runs-on: ubuntu-latest
