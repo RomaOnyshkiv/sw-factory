@@ -208,7 +208,7 @@ Each stack task contains its profile, toolchain installer, `passing`/`failing` s
   - Verify: `... -m stack_esp32_platformio` · Deps: T22 · Files: `stacks/esp32_platformio.py`, `toolchains/esp32-platformio.sh`, samples, test
   - Done (2026-12-27): PlatformIO Core 6.2.0 (wheel sha256 pinned) in /opt/platformio; PLATFORMIO_CORE_DIR=/cache/platformio. Envs read from platformio.ini (configparser, `[env]` inheritance for platform). Findings: `pio check` covers only `src/` by default (fab adds `lib/`, `include/`), and `--fail-on-defect` matches one severity exactly (fab names high and medium). espressif32@9.0.0 + Arduino builds on arm64. Stack tests 3 passed (firmware + artifacts, failing native test, new[] leak). Supersedes esp32-idf.
 
-- [ ] **T31: ESP32 HIL (`hil_flash`)** (M): code done and mocked gate green. Manual SC-17 on the board is pending
+- [x] **T31: ESP32 HIL (`hil_flash`)** (M): done. SC-17 passed on the real ESP32 on 2026-12-28 (docker mode on macOS via an `esp_rfc2217_server` bridge; task t_d8zeecfh: plan approval, then flash plan approval, then `hil pytest-embedded` passed in 52 s)
   - Acceptance: with `FAB_HIL_ENABLED` and `FAB_HIL_PORT`, VERIFY raises a `hil_flash` interrupt before any flash; after approval it flashes and runs the HIL tests for idf (`pytest-embedded`), micropython (`mpremote`) and circuitpython, and records a `hil` check; nothing ever touches eFuses or secure boot (refused at the argument level); compose has device passthrough and k3d has an experimental privileged pod.
   - Verify: `uv run pytest tests/integration/test_hil_gate.py` (mocked), plus a **manual SC-17 run on the attached ESP32**
   - Deps: T28, T29 · Files: `src/fab/engine/hil.py`, `engine/nodes/verify.py`, `deploy/docker/compose.hil.yaml`, `deploy/k8s/overlays/hil/*`, tests
@@ -228,6 +228,6 @@ Each stack task contains its profile, toolchain installer, `passing`/`failing` s
   - Acceptance: coverage ≥ 85 % gate in CI (engine at 100 % branch coverage); bandit clean; a redaction test over all sinks; README, `docs/architecture.md` and ADRs for the key decisions; a full run of SC-1 to SC-18 on the Raspberry Pi in docker mode, with the results noted in `docs/acceptance.md`.
   - Verify: `uv run pytest --cov=fab --cov-fail-under=85`; manual acceptance checklist
   - Deps: all · Files: `README.md`, `docs/*`, `.github/workflows/ci.yml`
-  - Carried over from Phase 7: clang-tidy for `esp32-idf` (`idf.py clang-check`, esp-clang); per-stack noise globs so delivery never stages `build/` / `target/` even without a `.gitignore`; image size (4.8 GB with every stack; `FAB_STACKS` trims it).
+  - Carried over from Phase 7: clang-tidy for `esp32-idf` (`idf.py clang-check`, esp-clang); per-stack noise globs so delivery never stages `build/` / `target/` even without a `.gitignore`; image size (4.8 GB with every stack; `FAB_STACKS` trims it). From the SC-17 run: the flash plan lists `.elf`/`flasher_args.json` as "written to the board" (only hashed; say "used by the flash"); after a `hil_flash` answer VERIFY re-runs and re-records the non-HIL checks (dedupe, or reuse results for an unchanged snapshot); `esp_rfc2217_server` binds every interface (document, or bind/firewall to the Docker host only).
 
 ### ✅ Checkpoint 8: every success criterion met. Tag `v0.1.0`
