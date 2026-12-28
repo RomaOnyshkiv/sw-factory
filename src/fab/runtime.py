@@ -140,6 +140,7 @@ def build_runtime(
         toolchain_check=toolchain_check,
         provider=provider,
         redact=redact,
+        workspace_root=settings.workspace_root,
     )
     engine = Engine(
         repos, checkpointer, stages, max_fix_attempts=settings.max_fix_attempts, cancels=cancels

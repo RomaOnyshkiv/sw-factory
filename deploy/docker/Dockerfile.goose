@@ -39,6 +39,8 @@ RUN apt-get update \
 
 FROM ${PYTHON_IMAGE}
 ARG FAB_STACKS=
+# ESP-IDF chips to install compilers for (ESP-IDF install.sh syntax: esp32,esp32s3,esp32c3 or all)
+ARG FAB_IDF_TARGETS=esp32
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates curl libxcb1 libdbus-1-3 \
  && rm -rf /var/lib/apt/lists/* \
@@ -49,9 +51,15 @@ RUN apt-get update \
 COPY --from=uv /uv /uvx /usr/local/bin/
 COPY --from=goose /usr/local/bin/goose /usr/local/bin/goose
 COPY --from=runner /opt/runner /opt/runner
-COPY deploy/toolchains/ /opt/toolchains/
 COPY --chmod=0755 deploy/docker/goose-entrypoint.sh /usr/local/bin/goose-entrypoint
-RUN FAB_STACKS="${FAB_STACKS}" sh /opt/toolchains/install.sh
+# ESP-IDF first, in its own layer: it is the heaviest and changes least, so editing another
+# toolchain does not download it again.
+COPY deploy/toolchains/install.sh deploy/toolchains/esp32-idf.sh deploy/toolchains/fab-idf-* \
+  /opt/toolchains/
+RUN FAB_STACKS="${FAB_STACKS}" FAB_IDF_TARGETS="${FAB_IDF_TARGETS}" \
+    sh /opt/toolchains/install.sh --only esp32-idf
+COPY deploy/toolchains/ /opt/toolchains/
+RUN FAB_STACKS="${FAB_STACKS}" sh /opt/toolchains/install.sh --except esp32-idf
 ENV PATH=/usr/local/bin:/usr/bin:/bin \
     PYTHONUNBUFFERED=1 \
     HOME=/home/fab \
@@ -69,6 +77,9 @@ ENV PATH=/usr/local/bin:/usr/bin:/bin \
     npm_config_store_dir=/cache/pnpm-store \
     COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     npm_config_update_notifier=false \
+    IDF_PATH=/opt/esp-idf \
+    IDF_TOOLS_PATH=/opt/espressif \
+    IDF_COMPONENT_CACHE_PATH=/cache/idf-components \
     GOOSE_DISABLE_KEYRING=1 \
     FAB_WORKSPACE_ROOT=/workspaces \
     FAB_GOOSE_BIN=goose

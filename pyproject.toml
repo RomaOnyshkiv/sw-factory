@@ -40,6 +40,7 @@ node = "fab.stacks.node:NodeProfile"
 rust = "fab.stacks.rust:RustProfile"
 esp32-micropython = "fab.stacks.esp32_micropython:Esp32MicropythonProfile"
 esp32-circuitpython = "fab.stacks.esp32_circuitpython:Esp32CircuitpythonProfile"
+esp32-idf = "fab.stacks.esp32_idf:Esp32IdfProfile"
 
 [dependency-groups]
 dev = [
@@ -97,6 +98,7 @@ markers = [
     "stack_rust: runs the real rust toolchain (cargo, clippy, rustfmt, cargo-audit) on sample projects",
     "stack_esp32_micropython: runs mpy-cross, the MicroPython unix port, pytest, ruff, mypy on samples",
     "stack_esp32_circuitpython: runs CircuitPython mpy-cross, pytest, ruff, mypy on sample projects",
+    "stack_esp32_idf: runs ESP-IDF (idf.py build, linux-target Unity tests, cppcheck) on samples",
 ]
 
 [tool.coverage.run]
