@@ -213,7 +213,7 @@ Each stack task contains its profile, toolchain installer, `passing`/`failing` s
   - Verify: `uv run pytest tests/integration/test_hil_gate.py` (mocked), plus a **manual SC-17 run on the attached ESP32**
   - Deps: T28, T29 · Files: `src/fab/engine/hil.py`, `engine/nodes/verify.py`, `deploy/docker/compose.hil.yaml`, `deploy/k8s/overlays/hil/*`, tests
 
-- [ ] **T32: External stack plug-in proof** (S)
+- [x] **T32: External stack plug-in proof** (S): done. The wheel is built with uv/hatchling and installed with `--target` into a temp dir, never into the project env. `fab --stacks` (subprocess with PYTHONPATH) and `GET /stacks` list `go`; detection and check planning work; the installer ships in the wheel. docs/adding-a-stack.md is written
   - Acceptance: a test package `fab-stack-go-dummy` with its own entry point and installer shows up in `fab --stacks` and `GET /stacks` with no engine changes (SC-16); `docs/adding-a-stack.md` is written.
   - Verify: `uv run pytest tests/integration/test_stack_plugin.py`
   - Deps: T7 · Files: `tests/fixtures/fab_stack_go_dummy/*`, `docs/adding-a-stack.md`, test

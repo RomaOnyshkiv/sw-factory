@@ -253,6 +253,7 @@ class StackProfile(Protocol):
     def prompt_context(self) -> str: ...      # stack-specific guidance injected into goose prompts
 ```
 - Profiles are registered via the `fab.stacks` Python entry-point group, so new languages can also come from separate packages.
+  How-to: `docs/adding-a-stack.md`. Proof (T32, SC-16): `tests/fixtures/fab_stack_go_dummy`, a separate package with a `go` profile and its own `go.sh` installer, is built, installed outside the project and then listed by `fab --stacks` and `GET /stacks` (`tests/integration/test_stack_plugin.py`).
 - Detection (T28): a committed `.fab/stack` naming an enabled stack decides alone (`.fab/.gitignore` lets that one file through). Otherwise every matching profile counts, minus the ids a match lists in its optional `supersedes` attribute (the ESP32 Python profiles supersede `python`). Exactly one match picks the stack; none or several leave the choice to planning.
 - `CheckSpec` is a *planned* check (name, kind, argv, accepted exit codes, timeout). The engine's `CheckRunner` runs it and records a `Check` on the run. Optional suites (integration/e2e) may accept "no tests collected" as a pass; the unit suite never does. A failed build check stops the remaining checks.
 - Each profile has a matching toolchain installer `deploy/toolchains/<id>.sh` used by the goose image build.
