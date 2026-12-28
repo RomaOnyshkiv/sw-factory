@@ -106,6 +106,7 @@ markers = [
 [tool.coverage.run]
 source = ["fab", "goose_runner"]
 branch = true
+relative_files = true  # data from different CI jobs and machines can be combined
 
 [tool.bandit]
 exclude_dirs = ["tests"]

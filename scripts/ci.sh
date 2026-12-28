@@ -47,9 +47,8 @@ stage_unit() {
   # Stack-profile tests (tests/stacks) call `uv` themselves, so it must be on PATH.
   PATH="$(cd "$(dirname "$uv")" && pwd):$PATH"
   export PATH
-  "$uv" run pytest tests/unit tests/stacks -q \
-    --junitxml="$REPORTS_DIR/junit-unit.xml" \
-    --cov=fab --cov-report=xml:"$REPORTS_DIR/coverage.xml" --cov-report=term
+  COVERAGE_FILE="$REPORTS_DIR/cov-unit.data" "$uv" run pytest tests/unit tests/stacks -q \
+    --junitxml="$REPORTS_DIR/junit-unit.xml" --cov --cov-report=
 }
 
 stage_integration() {
@@ -63,7 +62,11 @@ stage_integration() {
   fi
   local uv
   uv="$(uv_bin)"
-  "$uv" run pytest tests/integration tests/e2e -q --junitxml="$REPORTS_DIR/junit-integration.xml"
+  COVERAGE_FILE="$REPORTS_DIR/cov-integration.data" "$uv" run pytest tests/integration tests/e2e -q \
+    --junitxml="$REPORTS_DIR/junit-integration.xml" --cov --cov-report=
+  # both suites ran in this workspace: combine them and enforce the coverage gates (T33)
+  UV="$uv" scripts/coverage-gate.sh "$REPORTS_DIR/cov-unit.data" "$REPORTS_DIR/cov-integration.data" \
+    --xml "$REPORTS_DIR/coverage.xml"
 }
 
 # --- images (T24): native build on this agent (arm64 on the Pi) ----------------------------------

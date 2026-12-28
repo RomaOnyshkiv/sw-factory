@@ -20,9 +20,5 @@ class CancelBoard:
     def cancel(self, run_id: str) -> None:
         self.event(run_id).set()
 
-    def is_cancelled(self, run_id: str) -> bool:
-        event = self._events.get(run_id)
-        return event is not None and event.is_set()
-
     def drop(self, run_id: str) -> None:
         self._events.pop(run_id, None)

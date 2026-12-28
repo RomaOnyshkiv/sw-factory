@@ -32,3 +32,5 @@ reports/
 node_modules/
 .yarn/
 target/
+.coverage.*
+cov-*.data

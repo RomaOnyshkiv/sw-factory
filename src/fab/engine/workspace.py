@@ -323,5 +323,5 @@ class DestinationWorkspaces:
 def _repo_ref(task: Task) -> RepoRef:
     try:
         return RepoRef.from_url(task.destination.value)
-    except ProviderError as exc:
+    except ProviderError as exc:  # pragma: no cover - Destination already validated the URL
         raise WorkspaceError(str(exc)) from exc

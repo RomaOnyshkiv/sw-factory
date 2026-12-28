@@ -76,6 +76,13 @@ class BoardProfile(ToyProfile):
         )
 
 
+class NoBoard(ToyProfile):
+    """A stack with no HIL hook and no build artifacts."""
+
+    def artifacts(self, workspace: Path) -> list[Path]:
+        return []
+
+
 @dataclass
 class Harness:
     db: Db
@@ -105,11 +112,14 @@ class Harness:
 
 @pytest.fixture
 def make_harness(db: Db, checkpointer: MongoDBSaver, tmp_path: Path) -> Any:  # noqa: F811
-    def make(*, hil_port: str | None = PORT, extra: tuple[str, ...] = ()) -> Harness:
+    def make(
+        *, hil_port: str | None = PORT, extra: tuple[str, ...] = (), board_steps: bool = True
+    ) -> Harness:
         board = tmp_path / "board.log"
         goose = make_fake_goose(tmp_path / "goose")
         repos = Repos(db)
-        registry = Registry([BoardProfile(board, extra=extra)])
+        profile = BoardProfile(board, extra=extra) if board_steps else NoBoard()
+        registry = Registry([profile])
         intake = Intake(
             repos,
             SourceLoader(),
@@ -123,7 +133,13 @@ def make_harness(db: Db, checkpointer: MongoDBSaver, tmp_path: Path) -> Any:  # 
             real={
                 "plan": PlanStage(repos, intake, executor, registry),
                 "build": BuildStage(repos, intake, executor, max_fix_attempts=3, checks=runner),
-                "verify": VerifyStage(repos, intake, checks=runner, hil_port=hil_port),
+                "verify": VerifyStage(
+                    repos,
+                    intake,
+                    checks=runner,
+                    hil_port=hil_port,
+                    workspace_root=tmp_path / "kept",
+                ),
                 "fix": FixStage(repos, intake, executor, max_fix_attempts=3),
             }
         )
@@ -226,3 +242,14 @@ async def test_without_hil_there_is_no_flash_approval(make_harness: Any) -> None
 
     assert out.status is Status.COMPLETED
     assert h.flashed() == []
+
+
+async def test_hil_on_but_a_stack_without_board_steps_just_verifies(make_harness: Any) -> None:
+    h: Harness = make_harness(board_steps=False)
+    h.goose.set_turns(plan_turn(), built())
+
+    _, out = await h.until_flash_approval()
+
+    assert out.status is Status.COMPLETED  # no flash plan, so nothing to approve
+    run = await h.repos.runs.get(out.run_id)
+    assert run.artifacts == [] and not [c for c in run.checks if c.kind is CheckKind.HIL]
