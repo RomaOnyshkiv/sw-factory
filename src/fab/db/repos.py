@@ -40,6 +40,7 @@ from fab.domain.models import (
     utc_now,
 )
 from fab.domain.transitions import HUMAN_WAIT, assert_transition
+from fab.logging import Redactor
 
 _log = logging.getLogger("fab.db")
 
@@ -98,12 +99,27 @@ def _validated_set[M: BaseModel](cls: type[M], current: M, fields: dict[str, Any
     return {name: _bson(getattr(merged, name)) for name in fields}
 
 
+Redact = Callable[[str], str]
+
+
 class _Repo:
     collection_name: str
 
-    def __init__(self, db: AsyncDatabase[Doc]) -> None:
+    def __init__(self, db: AsyncDatabase[Doc], redact: Redact | None = None) -> None:
         self.db = db
         self.col: AsyncCollection[Doc] = db[self.collection_name]
+        self.redact: Redact = redact or Redactor([])
+        """Applied to produced text before it is stored (SPEC §8): everything that reads it
+        back (API, CLI, TUI, notifications) then only sees masked secrets."""
+
+    def _redact_tree(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return self.redact(value)
+        if isinstance(value, dict):
+            return {k: self._redact_tree(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self._redact_tree(v) for v in value]
+        return value
 
     async def _exists(self, id_: str) -> bool:
         return await self.col.count_documents({"_id": id_}, limit=1) > 0
@@ -116,7 +132,8 @@ class EventRepo(_Repo):
     collection_name = "events"
 
     async def insert(self, event: Event) -> None:
-        await self.col.insert_one(_to_doc(event))
+        clean = event.model_copy(update={"payload": self._redact_tree(event.payload)})
+        await self.col.insert_one(_to_doc(clean))
 
     async def list_for_task(self, task_id: str, *, since: datetime | None = None) -> list[Event]:
         query: Doc = {"task_id": task_id}
@@ -137,9 +154,9 @@ block: the notifier only schedules its work."""
 class TaskRepo(_Repo):
     collection_name = "tasks"
 
-    def __init__(self, db: AsyncDatabase[Doc]) -> None:
-        super().__init__(db)
-        self.events = EventRepo(db)
+    def __init__(self, db: AsyncDatabase[Doc], redact: Redact | None = None) -> None:
+        super().__init__(db, redact)
+        self.events = EventRepo(db, redact)
         self.observers: list[TransitionObserver] = []
 
     async def insert(self, task: Task) -> None:
@@ -322,7 +339,9 @@ class RunRepo(_Repo):
             raise NotFound("run", run_id)
 
     async def add_check(self, run_id: str, check: Check) -> None:
-        await self._push(run_id, "checks", check)
+        await self._push(
+            run_id, "checks", check.model_copy(update={"log_tail": self.redact(check.log_tail)})
+        )
 
     async def add_artifact(self, run_id: str, artifact: Artifact) -> None:
         await self._push(run_id, "artifacts", artifact)
@@ -415,6 +434,8 @@ class RunRepo(_Repo):
     async def update(self, run_id: str, **fields: Any) -> Run:
         if {"id", "_id"} & fields.keys():
             raise ValueError("id is immutable")
+        if isinstance(fields.get("error"), str):
+            fields["error"] = self.redact(fields["error"])
         update = _validated_set(Run, await self.get(run_id), fields)
         doc = await self.col.find_one_and_update(
             {"_id": run_id}, {"$set": update}, return_document=ReturnDocument.AFTER
@@ -430,11 +451,19 @@ class RunRepo(_Repo):
 class InteractionRepo(_Repo):
     collection_name = "interactions"
 
-    def __init__(self, db: AsyncDatabase[Doc]) -> None:
-        super().__init__(db)
-        self.events = EventRepo(db)
+    def __init__(self, db: AsyncDatabase[Doc], redact: Redact | None = None) -> None:
+        super().__init__(db, redact)
+        self.events = EventRepo(db, redact)
 
     async def insert(self, interaction: Interaction) -> None:
+        interaction = interaction.model_copy(
+            update={
+                "questions": [self.redact(q) for q in interaction.questions],
+                "context": None
+                if interaction.context is None
+                else self.redact(interaction.context),
+            }
+        )
         doc = _to_doc(interaction)
         if interaction.is_open:
             doc["open_task_id"] = interaction.task_id
@@ -498,12 +527,14 @@ class InteractionRepo(_Repo):
 class Repos:
     """All repositories over one database."""
 
-    def __init__(self, db: AsyncDatabase[Doc]) -> None:
+    def __init__(self, db: AsyncDatabase[Doc], redact: Redact | None = None) -> None:
+        """``redact``: the server's :class:`~fab.logging.Redactor` (configured secrets plus token
+        patterns); without one, the token patterns alone still apply."""
         self.db = db
-        self.tasks = TaskRepo(db)
-        self.runs = RunRepo(db)
-        self.interactions = InteractionRepo(db)
-        self.events = EventRepo(db)
+        self.tasks = TaskRepo(db, redact)
+        self.runs = RunRepo(db, redact)
+        self.interactions = InteractionRepo(db, redact)
+        self.events = EventRepo(db, redact)
 
     async def ping(self) -> None:
         """Raise if MongoDB does not answer (``/readyz``)."""

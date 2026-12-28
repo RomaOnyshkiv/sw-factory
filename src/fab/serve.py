@@ -32,7 +32,7 @@ from fab.config import PLACEHOLDER_API_KEY, Settings
 from fab.db.mongo import create_client, ensure_indexes, get_database
 from fab.db.repos import Repos
 from fab.engine.checkpointer import create_checkpointer
-from fab.logging import install
+from fab.logging import Redactor, install
 from fab.runtime import build_runtime
 
 log = logging.getLogger("fab.serve")
@@ -89,7 +89,8 @@ async def serve(
         create_checkpointer, settings.mongo_uri.get_secret_value(), db_name=db.name
     )
     try:
-        runtime = build_runtime(settings, Repos(db), saver, **(runtime_options or {}))
+        repos = Repos(db, Redactor.from_settings(settings))
+        runtime = build_runtime(settings, repos, saver, **(runtime_options or {}))
     except NotImplementedError as exc:
         saver.client.close()
         await client.close()
