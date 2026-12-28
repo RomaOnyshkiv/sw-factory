@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,8 +48,9 @@ class GitResult:
     err: str
 
 
-def _pathspec() -> list[str]:
-    return ["--", ".", *(f":(exclude,glob){glob}" for glob in NOISE_GLOBS)]
+def _pathspec(noise: Sequence[str] = ()) -> list[str]:
+    """Everything, minus fab-wide noise and the stack's own build outputs (``noise``)."""
+    return ["--", ".", *(f":(exclude,glob){glob}" for glob in (*NOISE_GLOBS, *noise))]
 
 
 class Git:
@@ -124,9 +126,11 @@ class Git:
     async def init(self, path: Path, *, branch: str = "main") -> None:
         await self.run(path, "init", "--quiet", f"--initial-branch={branch}")
 
-    async def commit_all(self, cwd: Path, message: str, *, allow_empty: bool = False) -> str | None:
+    async def commit_all(
+        self, cwd: Path, message: str, *, allow_empty: bool = False, noise: Sequence[str] = ()
+    ) -> str | None:
         """Stage everything except build noise and commit it; ``None`` when there was nothing."""
-        await self.run(cwd, "add", "--all", *_pathspec())
+        await self.run(cwd, "add", "--all", *_pathspec(noise))
         staged = await self.run(cwd, "diff", "--cached", "--quiet", check=False)
         if staged.code == 0 and not allow_empty:
             return None
@@ -135,7 +139,7 @@ class Git:
         )
         return await self._out(cwd, "rev-parse", "HEAD")
 
-    async def snapshot(self, cwd: Path) -> str:
+    async def snapshot(self, cwd: Path, *, noise: Sequence[str] = ()) -> str:
         """Tree id of the working tree as it is now (noise excluded), via a private index.
 
         Neither the real index nor any ref changes; the tree object only lands in the object db.
@@ -144,14 +148,14 @@ class Git:
         env = {"GIT_INDEX_FILE": str(index)}
         try:
             await asyncio.to_thread(index.unlink, missing_ok=True)
-            await self.run(cwd, "add", "--all", *_pathspec(), env=env)
+            await self.run(cwd, "add", "--all", *_pathspec(noise), env=env)
             return (await self.run(cwd, "write-tree", env=env)).out.strip()
         finally:
             await asyncio.to_thread(index.unlink, missing_ok=True)
 
-    async def changed_files(self, cwd: Path, since: str) -> list[str]:
+    async def changed_files(self, cwd: Path, since: str, *, noise: Sequence[str] = ()) -> list[str]:
         """Paths that differ between tree/commit ``since`` and the working tree now."""
-        now = await self.snapshot(cwd)
+        now = await self.snapshot(cwd, noise=noise)
         out = await self._out(cwd, "diff-tree", "-r", "--name-only", "--no-renames", since, now)
         return sorted(line for line in out.splitlines() if line)
 

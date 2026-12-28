@@ -297,6 +297,9 @@ class Run(_Model):
     fix_trees: dict[str, str] = Field(default_factory=dict)
     """Fix attempt number -> git tree id of the workspace when the attempt began (file check)."""
     base_commit: str | None = None
+    verified_tree: str | None = None
+    """The workspace tree (build outputs excluded) whose checks passed when VERIFY asked for a
+    flash approval: re-entered on that same tree, VERIFY does not run them again (T31/T33)."""
     """Commit the run's feature branch was created from."""
     error: str | None = None
     created_at: AwareDatetime

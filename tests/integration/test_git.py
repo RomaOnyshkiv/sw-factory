@@ -72,6 +72,24 @@ async def test_snapshot_and_changed_files_ignore_noise_and_leave_the_index_alone
     assert "+changed" in await g.patch(repo, "HEAD")
 
 
+async def test_a_stacks_build_outputs_are_neither_changes_nor_committed(repo: Path) -> None:
+    g = Git()
+    noise = ("build/**", "sdkconfig.old")
+    before = await g.snapshot(repo, noise=noise)
+    (repo / "main.c").write_text("int main(void) { return 0; }\n")
+    (repo / "build" / "bootloader").mkdir(parents=True)
+    (repo / "build" / "app.bin").write_bytes(b"\xe9firmware")
+    (repo / "build" / "bootloader" / "bootloader.bin").write_bytes(b"\xe9")
+    (repo / "sdkconfig.old").write_text("CONFIG_X=y\n")
+
+    assert await g.changed_files(repo, before, noise=noise) == ["main.c"]
+    assert "build/app.bin" in await g.changed_files(repo, before)  # without the stack's noise
+
+    sha = await g.commit_all(repo, "add main", noise=noise)
+    assert sha is not None
+    assert sh(repo, "ls-tree", "-r", "--name-only", "HEAD").split() == ["a.txt", "main.c"]
+
+
 async def test_commit_all_skips_empty_commits_and_uses_a_fallback_identity(
     tmp_path: Path,
 ) -> None:

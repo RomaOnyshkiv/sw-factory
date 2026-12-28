@@ -228,6 +228,14 @@ Each stack task contains its profile, toolchain installer, `passing`/`failing` s
   - Acceptance: coverage ≥ 85 % gate in CI (engine at 100 % branch coverage); bandit clean; a redaction test over all sinks; README, `docs/architecture.md` and ADRs for the key decisions; a full run of SC-1 to SC-18 on the Raspberry Pi in docker mode, with the results noted in `docs/acceptance.md`.
   - Verify: `uv run pytest --cov=fab --cov-fail-under=85`; manual acceptance checklist
   - Deps: all · Files: `README.md`, `docs/*`, `.github/workflows/ci.yml`
+  - Progress (2026-12-28):
+    - [x] coverage gate (scripts/coverage-gate.sh, GitHub `coverage` job, Jenkins integration stage): 98 % total, engine 100 % branch
+    - [x] redaction over all sinks (repo layer, commit/PR title, notifier) + tests/integration/test_redaction.py
+    - [x] per-stack noise globs (`StackProfile.noise`; FIX scope check and DELIVER commit). Release patches still use only the fab-wide noise
+    - [x] flash plan wording; VERIFY reuses the passed checks on an unchanged tree after a flash answer (`Run.verified_tree`); docs/hil.md (rfc2217 bridge exposure)
+    - [ ] clang-tidy for esp32-idf, image size
+    - [ ] README, docs/architecture.md, ADRs
+    - [ ] Pi acceptance run SC-1 to SC-18 -> docs/acceptance.md (needs the user)
   - Carried over from Phase 7: clang-tidy for `esp32-idf` (`idf.py clang-check`, esp-clang); per-stack noise globs so delivery never stages `build/` / `target/` even without a `.gitignore`; image size (4.8 GB with every stack; `FAB_STACKS` trims it). From the SC-17 run: the flash plan lists `.elf`/`flasher_args.json` as "written to the board" (only hashed; say "used by the flash"); after a `hil_flash` answer VERIFY re-runs and re-records the non-HIL checks (dedupe, or reuse results for an unchanged snapshot); `esp_rfc2217_server` binds every interface (document, or bind/firewall to the Docker host only).
 
 ### ✅ Checkpoint 8: every success criterion met. Tag `v0.1.0`

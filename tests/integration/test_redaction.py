@@ -154,7 +154,9 @@ class RecordingGit(Git):
         super().__init__()
         self.messages: list[str] = []
 
-    async def commit_all(self, cwd: Path, message: str, *, allow_empty: bool = False) -> str:
+    async def commit_all(
+        self, cwd: Path, message: str, *, allow_empty: bool = False, noise: Any = ()
+    ) -> str:
         self.messages.append(message)
         return "a" * 40
 

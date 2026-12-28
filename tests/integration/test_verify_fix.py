@@ -64,6 +64,7 @@ SKIPPED_TESTS = "import pytest\n\n\n@pytest.mark.skip\n" + TESTS
 
 class ToyProfile:
     id = "toy"
+    noise = ("out/**",)  # the toy stack's build outputs
     toolchain: tuple[str, ...] = ()
 
     def detect(self, workspace: Path) -> bool:
@@ -306,6 +307,23 @@ async def test_passes_first_time(make_harness: Any) -> None:
     task = await h.repos.tasks.get(run.task_id)
     expected = (h.workspace_root / task.id / f"{run.id}.artifacts" / "app.py").resolve()
     assert Path(kept.path) == expected and expected.is_file()
+
+
+async def test_build_outputs_made_during_a_fix_are_not_undeclared_changes(
+    make_harness: Any,
+) -> None:
+    h: Harness = make_harness()
+    h.goose.set_turns(
+        plan_turn(),
+        build_turn(integ=False),
+        propose(),
+        apply(write={"out/app.o": "object code", "out/deep/app.map": "map"}),
+    )
+
+    _, out = await h.run()
+
+    assert out.status is Status.COMPLETED, (await h.repos.runs.get(out.run_id)).error
+    assert len(h.prompts("fix")) == 2  # propose + apply: no "undeclared files" correction turn
 
 
 async def test_passes_on_the_second_attempt(make_harness: Any) -> None:

@@ -84,6 +84,14 @@ class Registry:
         return [stack for stack in found if stack not in superseded]
 
 
+def stack_noise(registry: Registry, stack: str | None) -> tuple[str, ...]:
+    """The stack's build-output globs (its optional ``noise``): never committed, never counted
+    as a change, even when the project has no ``.gitignore`` for them."""
+    if stack is None or stack not in registry.profiles:
+        return ()
+    return tuple(getattr(registry.profiles[stack], "noise", ()))
+
+
 def pinned_stack(workspace: Path) -> str | None:
     """The stack id in ``.fab/stack`` (its first line), if the file exists."""
     try:

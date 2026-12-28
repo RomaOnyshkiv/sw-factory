@@ -93,9 +93,10 @@ class FixStage:
         workspace = workspace_of(run)
         stack = stack_of(task)
         profile = await self.intake.require_stack(stack)
+        noise = tuple(getattr(profile, "noise", ()))  # build outputs are not the fix's changes
         report = ctx.verify_report or "(no report)"
 
-        start_tree = await self._start_tree(run, attempt, workspace)
+        start_tree = await self._start_tree(run, attempt, workspace, noise)
         proposal = run.fix_proposal(attempt)
         if proposal is not None and not proposal.accepted and ctx.scope_approved:
             await self.repos.runs.approve_fix_proposal(run.id, attempt)
@@ -154,7 +155,7 @@ class FixStage:
                 next_prompt = replace(base, mode="apply")
                 continue
             if proposal is not None and proposal.accepted:
-                undeclared = await self._undeclared(workspace, start_tree, declared)
+                undeclared = await self._undeclared(workspace, start_tree, declared, noise)
                 if not undeclared:
                     return Done(signal.summary)
                 next_prompt = replace(base, mode="undeclared", files=tuple(undeclared))
@@ -169,18 +170,22 @@ class FixStage:
             f"fix attempt {attempt} did not finish within {MAX_TURNS_PER_ATTEMPT} goose turns"
         )
 
-    async def _start_tree(self, run: Run, attempt: int, workspace: Path) -> str:
+    async def _start_tree(
+        self, run: Run, attempt: int, workspace: Path, noise: tuple[str, ...]
+    ) -> str:
         if (tree := run.fix_trees.get(str(attempt))) is not None:
             return tree
         try:
-            tree = await self.git.snapshot(workspace)
+            tree = await self.git.snapshot(workspace, noise=noise)
         except GitError as exc:
             raise StageFailed(f"cannot track the fix's changes: {exc}") from exc
         return await self.repos.runs.set_fix_tree(run.id, attempt, tree)
 
-    async def _undeclared(self, workspace: Path, start_tree: str, declared: set[str]) -> list[str]:
+    async def _undeclared(
+        self, workspace: Path, start_tree: str, declared: set[str], noise: tuple[str, ...]
+    ) -> list[str]:
         try:
-            changed = await self.git.changed_files(workspace, start_tree)
+            changed = await self.git.changed_files(workspace, start_tree, noise=noise)
         except GitError as exc:
             raise StageFailed(f"cannot track the fix's changes: {exc}") from exc
         allowed = {_norm(f) for f in declared}

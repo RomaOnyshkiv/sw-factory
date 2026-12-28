@@ -11,13 +11,17 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from fab.domain.models import Destination, FixProposalRecord, Run, Source, Task
+from fab.domain.enums import CheckKind
+from fab.domain.models import Check, Destination, FixProposalRecord, Run, Source, Task
 from fab.engine import test_guard
 from fab.engine.nodes import deliver
 from fab.engine.nodes.common import raise_if_cancelled
 from fab.engine.nodes.intake import Intake
+from fab.engine.nodes.verify import VerifyStage
 from fab.engine.results import StageFailed
+from fab.integrations.git import Git, GitError
 from fab.integrations.sources import SourceLoader
+from fab.stacks.base import CheckSpec
 
 T0 = datetime(2026, 12, 28, tzinfo=UTC)
 
@@ -100,3 +104,39 @@ async def test_intake_stores_the_source_hash_only_when_it_changed() -> None:
     seen = task.model_copy(update={"source": first.source})
     await intake._load(seen)  # a retry of the same text: nothing to store
     assert update.await_count == 1
+
+
+class FixedTree(Git):
+    def __init__(self, tree: str | None) -> None:
+        super().__init__()
+        self.tree = tree
+
+    async def snapshot(self, cwd: Path, *, noise: Any = ()) -> str:
+        if self.tree is None:
+            raise GitError("not a git repository")
+        return self.tree
+
+
+def verify_stage(git: Git) -> VerifyStage:
+    return VerifyStage(None, None, git=git, hil_port="/dev/ttyUSB0")  # type: ignore[arg-type]
+
+
+def passed(name: str) -> Check:
+    return Check(name=name, kind=CheckKind.UNIT, command=["x"], exit_code=0, ok_exit_codes=[0],
+                 duration_s=0.1)  # fmt: skip
+
+
+async def test_verify_reuses_checks_only_for_the_same_tree_with_every_result(
+    tmp_path: Path,
+) -> None:
+    profile: Any = SimpleNamespace(noise=("build/**",))
+    specs = [CheckSpec(name=n, kind=CheckKind.UNIT, command=("x",)) for n in ("unit", "lint")]
+    _, run = task_and_run()
+    run = run.model_copy(update={"verified_tree": "t1", "checks": [passed("unit"), passed("lint")]})
+
+    reused = await verify_stage(FixedTree("t1"))._reuse(run, tmp_path, profile, specs)
+    assert [c.name for c in reused or []] == ["unit", "lint"]
+    assert await verify_stage(FixedTree("t2"))._reuse(run, tmp_path, profile, specs) is None
+    assert await verify_stage(FixedTree(None))._reuse(run, tmp_path, profile, specs) is None
+    missing = run.model_copy(update={"checks": [passed("unit")]})  # e.g. a check added since
+    assert await verify_stage(FixedTree("t1"))._reuse(missing, tmp_path, profile, specs) is None

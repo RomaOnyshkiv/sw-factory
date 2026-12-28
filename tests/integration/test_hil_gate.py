@@ -179,6 +179,11 @@ async def test_nothing_is_flashed_before_approval_then_it_is(make_harness: Any) 
     run = await h.repos.runs.get(out.run_id)
     hil = [(c.name, c.passed) for c in run.checks if c.kind is CheckKind.HIL]
     assert hil == [("flash", True), ("board tests", True)]
+    # back from the answer on an unchanged tree, VERIFY did not run its checks a second time
+    # (BUILD records its own compile/unit results; integration and static are VERIFY's alone)
+    names = [c.name for c in run.checks]
+    assert names.count("integration") == names.count("static") == 1
+    assert run.verified_tree is not None
 
 
 async def test_rejecting_the_flash_finishes_without_the_board(make_harness: Any) -> None:
@@ -220,6 +225,9 @@ async def test_a_fix_that_changes_the_firmware_asks_again(make_harness: Any) -> 
     run = await h.repos.runs.get(out.run_id)
     assert run.fix_attempts == 1
     assert [c.passed for c in run.checks if c.name == "board tests"] == [False, True]
+    # the fix changed the tree, so VERIFY ran its checks again before the second flash
+    names = [c.name for c in run.checks]
+    assert names.count("integration") == names.count("static") == 2
 
 
 async def test_efuse_and_secure_boot_commands_are_refused(make_harness: Any) -> None:

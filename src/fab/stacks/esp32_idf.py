@@ -55,6 +55,7 @@ ESP-IDF stack rules (ESP-IDF v5.5, C11/C++17, chip from sdkconfig or FAB_ESP32_T
 
 class Esp32IdfProfile:
     id = "esp32-idf"
+    noise = ("build/**", "sdkconfig.old")  # idf.py outputs
     toolchain: tuple[str, ...] = ("idf.py", "fab-idf-host-test", "cppcheck")
 
     def detect(self, workspace: Path) -> bool:
