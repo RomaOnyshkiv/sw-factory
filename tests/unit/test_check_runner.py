@@ -82,6 +82,18 @@ async def test_missing_binary_is_a_failed_check_not_a_crash(tmp_path: Path) -> N
     assert "command not found: no-such-tool-xyz" in check.log_tail
 
 
+async def test_missing_binary_with_a_file_on_path_does_not_blame_the_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    not_a_dir = tmp_path / "java"
+    not_a_dir.write_text("")
+    monkeypatch.setenv("PATH", f"{os.environ['PATH']}{os.pathsep}{not_a_dir}")
+    missing = CheckSpec(name="lint", kind=CheckKind.STATIC, command=("no-such-tool-xyz", "."))
+    check = await LocalCheckRunner().run(missing, tmp_path)
+    assert check.exit_code == EXIT_NOT_FOUND
+    assert "command not found: no-such-tool-xyz" in check.log_tail
+
+
 async def test_missing_workspace_is_a_failed_check(tmp_path: Path) -> None:
     check = await LocalCheckRunner().run(spec("pass"), tmp_path / "nope")
     assert check.exit_code == EXIT_NOT_FOUND

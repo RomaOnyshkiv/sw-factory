@@ -70,7 +70,7 @@ pipeline {
                 script {
                     int rc = sh(script: 'scripts/ci.sh smoke', returnStatus: true)
                     if (rc == 3) {
-                        unstable('Docker not available on agent: docker smoke skipped')
+                        unstable('Docker or docker compose not available on agent: docker smoke skipped')
                     } else if (rc != 0) {
                         error("Docker smoke test failed (exit ${rc})")
                     }

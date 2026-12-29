@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CI stage runner shared by the Jenkinsfile (and runnable locally).
 # Usage: scripts/ci.sh <setup|lint|unit|integration|images|smoke|push>
-# Exit codes: 0 ok, 1 failure, 2 usage error, 3 skipped-unavailable (no Docker on the agent).
+# Exit codes: 0 ok, 1 failure, 2 usage error, 3 skipped-unavailable (no Docker or compose on the agent).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -16,6 +16,12 @@ uv_bin() {
   else
     return 1
   fi
+}
+
+# Some tests call `uv` themselves; put the one we use (maybe .ci-venv's) on PATH.
+uv_on_path() {
+  PATH="$(cd "$(dirname "$1")" && pwd):$PATH"
+  export PATH
 }
 
 stage_setup() {
@@ -44,9 +50,7 @@ stage_lint() {
 stage_unit() {
   local uv
   uv="$(uv_bin)"
-  # Stack-profile tests (tests/stacks) call `uv` themselves, so it must be on PATH.
-  PATH="$(cd "$(dirname "$uv")" && pwd):$PATH"
-  export PATH
+  uv_on_path "$uv"
   COVERAGE_FILE="$REPORTS_DIR/cov-unit.data" "$uv" run pytest tests/unit tests/stacks -q \
     --junitxml="$REPORTS_DIR/junit-unit.xml" --cov --cov-report=
 }
@@ -62,6 +66,7 @@ stage_integration() {
   fi
   local uv
   uv="$(uv_bin)"
+  uv_on_path "$uv"
   COVERAGE_FILE="$REPORTS_DIR/cov-integration.data" "$uv" run pytest tests/integration tests/e2e -q \
     --junitxml="$REPORTS_DIR/junit-integration.xml" --cov --cov-report=
   # both suites ran in this workspace: combine them and enforce the coverage gates (T33)
@@ -95,6 +100,10 @@ stage_images() {
 
 stage_smoke() {
   need_docker || return $?
+  if ! docker compose version >/dev/null 2>&1; then
+    echo "The docker compose plugin is not installed on this agent; skipped." >&2
+    return 3
+  fi
   local uv
   uv="$(uv_bin)"
   # fab --deploy docker with the images built above (compose reuses fab-*:local), then a whole

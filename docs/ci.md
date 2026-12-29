@@ -52,10 +52,13 @@ Exit codes: `0` ok, `1` failure, `2` usage error, `3` skipped because a dependen
 - 64-bit Raspberry Pi OS (Debian bookworm or newer), `git`, `python3` with `python3-venv`.
 - `uv` (recommended: `curl -LsSf https://astral.sh/uv/install.sh | sh` for the `jenkins` user).
   If it's missing, `scripts/ci.sh setup` installs it into `.ci-venv` via pip. uv downloads Python 3.13 automatically.
-- Docker (with buildx), with the `jenkins` user in the `docker` group, for integration tests (testcontainers),
+- Docker with buildx and the compose plugin (Debian: `sudo apt install docker.io docker-buildx docker-compose`;
+  without compose the docker smoke stage is skipped), with the `jenkins` user in the `docker` group, for integration tests (testcontainers),
   the image build and the docker smoke test:
   `sudo usermod -aG docker jenkins && sudo systemctl restart jenkins`.
 
+- Alternatively, run the builds on an agent whose user is already in the `docker` group, and set the
+  built-in node's executors to 0 so that no build lands on a node without Docker.
 - Raspberry Pi 4 (ARMv8.0) cannot run `mongo:7`: give the agent `FAB_MONGO_IMAGE=mongo:4.4.18`
   (*Manage Jenkins → Nodes → the Pi → Environment variables*). A Pi 5 runs `mongo:7`.
 - Disk: the goose image with every toolchain is large (Phase 7 adds ESP-IDF and a JDK). Prune now and
