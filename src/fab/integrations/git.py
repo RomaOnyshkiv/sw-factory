@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +52,12 @@ class GitResult:
 def _pathspec(noise: Sequence[str] = ()) -> list[str]:
     """Everything, minus fab-wide noise and the stack's own build outputs (``noise``)."""
     return ["--", ".", *(f":(exclude,glob){glob}" for glob in (*NOISE_GLOBS, *noise))]
+
+
+def _literal_prefix(glob: str) -> str:
+    """The path a glob starts with before its first wildcard: ``build/**`` -> ``build``."""
+    head = re.split(r"[*?\[]", glob, maxsplit=1)[0]
+    return head.rstrip("/")
 
 
 class Git:
@@ -126,11 +133,29 @@ class Git:
     async def init(self, path: Path, *, branch: str = "main") -> None:
         await self.run(path, "init", "--quiet", f"--initial-branch={branch}")
 
+    async def _noise(self, cwd: Path, noise: Sequence[str]) -> list[str]:
+        """``noise`` minus globs whose path the project already ignores.
+
+        git refuses an exclude pathspec that names an ignored path (``build/**`` with ``build/``
+        in .gitignore), and such a path is never added anyway. Globs starting with a wildcard
+        (all of ``NOISE_GLOBS``) never trip this. Asked against the real index, so a tracked
+        file under an ignored directory keeps its exclusion.
+        """
+        prefixes = {glob: _literal_prefix(glob) for glob in noise}
+        named = sorted({p for p in prefixes.values() if p})
+        if not named:
+            return list(noise)
+        result = await self.run(cwd, "check-ignore", "--", *named, check=False)
+        if result.code not in (0, 1):
+            raise GitError(f"git check-ignore failed ({result.code}): {result.err.strip()}")
+        ignored = set(result.out.splitlines())
+        return [glob for glob, prefix in prefixes.items() if prefix not in ignored]
+
     async def commit_all(
         self, cwd: Path, message: str, *, allow_empty: bool = False, noise: Sequence[str] = ()
     ) -> str | None:
         """Stage everything except build noise and commit it; ``None`` when there was nothing."""
-        await self.run(cwd, "add", "--all", *_pathspec(noise))
+        await self.run(cwd, "add", "--all", *_pathspec(await self._noise(cwd, noise)))
         staged = await self.run(cwd, "diff", "--cached", "--quiet", check=False)
         if staged.code == 0 and not allow_empty:
             return None
@@ -146,9 +171,10 @@ class Git:
         """
         index = Path(cwd, await self._out(cwd, "rev-parse", "--git-path", SNAPSHOT_INDEX))
         env = {"GIT_INDEX_FILE": str(index)}
+        spec = _pathspec(await self._noise(cwd, noise))
         try:
             await asyncio.to_thread(index.unlink, missing_ok=True)
-            await self.run(cwd, "add", "--all", *_pathspec(noise), env=env)
+            await self.run(cwd, "add", "--all", *spec, env=env)
             return (await self.run(cwd, "write-tree", env=env)).out.strip()
         finally:
             await asyncio.to_thread(index.unlink, missing_ok=True)

@@ -90,6 +90,26 @@ async def test_a_stacks_build_outputs_are_neither_changes_nor_committed(repo: Pa
     assert sh(repo, "ls-tree", "-r", "--name-only", "HEAD").split() == ["a.txt", "main.c"]
 
 
+async def test_stack_noise_the_project_already_ignores_is_not_an_error(repo: Path) -> None:
+    """Regression (real esp32-idf run): git refuses an exclude pathspec naming an ignored path."""
+    g = Git()
+    noise = ("build/**", "sdkconfig.old", "target/**")  # target/ neither ignored nor present
+    (repo / ".gitignore").write_text("build/\nsdkconfig.old\n")
+    (repo / "build").mkdir()
+    (repo / "build" / "app.bin").write_bytes(b"\xe9firmware")
+    (repo / "sdkconfig.old").write_text("CONFIG_X=y\n")
+    before = await g.snapshot(repo, noise=noise)
+    (repo / "main.c").write_text("int main(void) { return 0; }\n")
+    (repo / "target").mkdir()
+    (repo / "target" / "out.o").write_bytes(b"\0")
+
+    assert await g.changed_files(repo, before, noise=noise) == ["main.c"]
+    assert await g.commit_all(repo, "add main", noise=noise) is not None
+    assert sh(repo, "ls-tree", "-r", "--name-only", "HEAD").split() == [
+        ".gitignore", "a.txt", "main.c",
+    ]  # fmt: skip
+
+
 async def test_commit_all_skips_empty_commits_and_uses_a_fallback_identity(
     tmp_path: Path,
 ) -> None:

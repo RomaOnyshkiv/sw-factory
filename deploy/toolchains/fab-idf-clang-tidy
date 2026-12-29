@@ -42,6 +42,8 @@ DROP = {"-fno-shrink-wrap", "-fstrict-volatile-bitfields", "-fno-tree-switch-con
 RENAME = {"-mlongcalls": "-mlong-calls"}
 PREFIX_MAP = re.compile(r"^-f(macro|debug|file)-prefix-map=")
 UNKNOWN = re.compile(r"unknown argument: '([^']+)'")
+XTENSA = re.compile(r"xtensa-(esp32\w*)-elf-")  # xtensa-esp32-elf-gcc, xtensa-esp32s3-elf-g++
+DYNCONFIG = re.compile(r"-mdynconfig=xtensa_(esp32\w*)\.so")  # xtensa-esp-elf-gcc's chip flag
 MAX_RETRIES = 3
 
 
@@ -85,7 +87,22 @@ def clang_args(entry: dict[str, object]) -> list[str]:
             continue
         else:
             out.append(RENAME.get(arg, arg))
-    return [*out, *system_includes(compiler)]
+    return [*target(compiler, out), *out, *system_includes(compiler)]
+
+
+def target(compiler: str, args: list[str]) -> list[str]:
+    """clang's target for gcc's compiler, as ESP-IDF's toolchain-clang-<chip>.cmake sets it.
+
+    Without it clang parses for the host, and ESP-IDF headers take the wrong branch
+    (esp_cpu.h includes riscv/csr.h unless __XTENSA__ is defined).
+    """
+    name = os.path.basename(compiler)
+    chip = XTENSA.search(name) or next(filter(None, map(DYNCONFIG.fullmatch, args)), None)
+    if chip:
+        return ["--target=xtensa-esp-elf", f"-mcpu={chip.group(1)}"]
+    if name.startswith("riscv32-esp-elf-"):
+        return ["--target=riscv32-esp-elf"]  # -march/-mabi come with gcc's own flags
+    return []
 
 
 def tidy(project: Path, entry: dict[str, object], own_config: bool) -> tuple[bool, str]:
