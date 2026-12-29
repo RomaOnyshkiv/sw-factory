@@ -66,7 +66,7 @@ class FlashPlan:
             f"{PLAN_MARKER} {self.id}: write to the {self.stack} board on {self.port} and run "
             "its hardware tests.",
             "",
-            f"Files written to the board ({len(self.files)}):",
+            f"Build files the flash uses ({len(self.files)}; approval covers these exact bytes):",
             *(f"- {f.name} ({f.size} bytes, sha256 {f.sha256})" for f in self.files),
             "",
             "Commands:",

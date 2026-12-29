@@ -413,3 +413,76 @@ def test_worker_settings_are_validated(make_harness: Any) -> None:
     with pytest.raises(ValueError, match="shorter than the lease"):
         Worker(h.repos, h.engine, h.cancels, lease_s=1, heartbeat_s=1)
     assert ":" in Worker(h.repos, h.engine, h.cancels).worker_id
+
+
+# --- edges ---------------------------------------------------------------------------------------
+
+
+async def test_drain_gives_up_on_a_run_that_does_not_finish(make_harness: Any) -> None:
+    stages = GatedStages()
+    h: Harness = make_harness(stages)
+    task = await h.submit()
+    worker = h.worker()
+
+    with pytest.raises(TimeoutError, match="worker still busy with"):
+        await worker.drain(timeout_s=0.1)
+
+    stages.gate.set()
+    await worker.drain()
+    assert await h.status(task) is Status.AWAITING_APPROVAL
+
+
+async def test_stop_without_a_force_signal_lets_a_finished_loop_end(make_harness: Any) -> None:
+    h: Harness = make_harness()
+    task = await h.submit()
+    worker = h.worker()
+    stop = asyncio.Event()
+    runner = asyncio.create_task(worker.run(stop))
+    await wait_for(lambda: _status_is(h, task, Status.AWAITING_APPROVAL))
+
+    await worker.stop(stop, runner, grace_s=5)
+
+    assert runner.done() and stop.is_set()
+
+
+async def test_recover_leaves_unanswered_and_already_flagged_tasks_alone(make_harness: Any) -> None:
+    h: Harness = make_harness()
+    open_one, flagged = await h.submit(1), await h.submit(2)
+    worker = h.worker(max_concurrent=2)
+    await worker.drain()
+    it = await h.repos.interactions.open_for_task(flagged.id)
+    assert it is not None
+    await h.repos.interactions.answer(it.id, "approve", by="roma")
+    await h.repos.tasks.request_resume(flagged.id)
+
+    await worker.recover()
+
+    assert not (await h.repos.tasks.get(open_one.id)).pending_resume  # still waits for a human
+    assert (await h.repos.tasks.get(flagged.id)).pending_resume  # flagged once, not again
+    assert await h.status(open_one) is Status.AWAITING_APPROVAL
+
+
+@dataclass
+class CancelDuringPlan(ScriptedStages):
+    """PLAN succeeds, but a cancel request lands while it runs (after the heartbeat looked)."""
+
+    repos: Repos | None = None
+
+    async def plan(self, ctx: StageContext) -> Done | NeedInput:
+        assert self.repos is not None
+        await self.repos.tasks.request_cancel(ctx.task_id, "bob")
+        return await super().plan(ctx)
+
+
+async def test_a_cancel_that_lands_as_the_run_pauses_is_applied_on_release(
+    make_harness: Any, db: Db
+) -> None:
+    stages = CancelDuringPlan(repos=Repos(db))
+    h: Harness = make_harness(stages)
+    task = await h.submit()
+
+    await h.worker().drain()
+
+    stored = await h.repos.tasks.get(task.id)
+    assert stored.status is Status.CANCELLED  # not left waiting for a plan approval
+    assert stored.claimed_by is None

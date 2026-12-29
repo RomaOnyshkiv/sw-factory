@@ -41,6 +41,7 @@ Rust stack rules (stable toolchain, edition 2024 for new crates):
 
 class RustProfile:
     id = "rust"
+    noise = ("target/**",)  # cargo's build directory
     toolchain: tuple[str, ...] = ("cargo", "rustc", "rustfmt", "cargo-clippy", "cargo-audit")
 
     def detect(self, workspace: Path) -> bool:

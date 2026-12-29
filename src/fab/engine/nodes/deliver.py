@@ -32,6 +32,7 @@ from fab.integrations.git import Git, GitError
 from fab.integrations.git_provider import GitProvider, ProviderError, RepoRef
 from fab.integrations.sources import title_of
 from fab.logging import Redactor
+from fab.stacks.registry import Registry, stack_noise
 
 SUBJECT_MAX = 72
 PR_TITLE_MAX = 120
@@ -51,12 +52,15 @@ class DeliverStage:
         *,
         provider: GitProvider | None = None,
         redact: Callable[[str], str] | None = None,
+        registry: Registry | None = None,
     ) -> None:
         self.repos = repos
         self.workspaces = workspaces
         self.git = git or Git()
         self.provider = provider
         self.redact = redact or Redactor([])
+        self.registry = registry
+        """For the stack's build-output globs, never committed (``StackProfile.noise``)."""
 
     async def __call__(self, ctx: StageContext) -> Done:
         task = await self.repos.tasks.get(ctx.task_id)
@@ -70,7 +74,9 @@ class DeliverStage:
         workspace = workspace_of(run)
         title = await _title(task, workspace)
         try:
-            sha = await self.git.commit_all(workspace, _message(title, task, run))
+            noise = stack_noise(self.registry, task.stack) if self.registry else ()
+            message = self.redact(_message(title, task, run))
+            sha = await self.git.commit_all(workspace, message, noise=noise)
             if self.provider and task.destination.type is DestinationType.REPO and sha:
                 return await self._publish(self.provider, task, run, task.branch, title, sha)
             await self.workspaces.release(task, run, delivered=True)
@@ -96,7 +102,7 @@ class DeliverStage:
         body = self.redact(await pr_body(task, run, workspace, title))
         await provider.push_branch(repo, workspace, branch)
         url = await provider.open_pr(
-            repo, branch=branch, base=base, title=_cut(title, PR_TITLE_MAX), body=body
+            repo, branch=branch, base=base, title=self.redact(_cut(title, PR_TITLE_MAX)), body=body
         )
         await self.repos.tasks.update(task.id, pr_url=url)
         await self.workspaces.release(task, run, delivered=True)

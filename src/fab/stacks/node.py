@@ -85,6 +85,7 @@ class Manager:
 
 class NodeProfile:
     id = "node"
+    noise = ("coverage/**",)  # jest / vitest coverage reports
     toolchain: tuple[str, ...] = ("node", "npm", "corepack")
 
     def detect(self, workspace: Path) -> bool:

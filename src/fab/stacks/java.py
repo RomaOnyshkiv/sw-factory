@@ -51,6 +51,7 @@ Java stack rules (JDK 21):
 
 class JavaProfile:
     id = "java"
+    noise = ("target/**", "build/**")  # Maven, Gradle outputs
     toolchain: tuple[str, ...] = ("java", "mvn", "gradle")
 
     def detect(self, workspace: Path) -> bool:

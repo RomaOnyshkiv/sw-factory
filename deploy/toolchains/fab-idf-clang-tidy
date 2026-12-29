@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""clang-tidy over an ESP-IDF project's own C/C++ sources (installed by esp32-idf.sh).
+
+Run after `idf.py build`: it reads build/compile_commands.json, which holds gcc's commands.
+clang-tidy parses them with clang, so the few gcc-only flags are dropped (plus any flag clang
+reports as unknown, which covers chips whose flags are not listed here), and gcc's built-in
+include directories are passed explicitly so newlib headers resolve.
+
+A project's own .clang-tidy wins; otherwise fab's checks below apply. Every finding is an
+error. Exit codes: 0 clean, 1 findings or a file clang-tidy cannot parse, 2 no build to read.
+Only the standard library is used (the system python3 runs it).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from functools import cache
+from pathlib import Path
+
+CLANG_TIDY = os.environ.get("FAB_CLANG_TIDY", "/opt/esp-clang-tidy/bin/clang-tidy")
+CHECKS = ",".join(
+    (
+        "-*",
+        "clang-analyzer-*",
+        "bugprone-*",
+        "-bugprone-easily-swappable-parameters",  # style, not a bug
+        "-bugprone-reserved-identifier",  # ESP-IDF's own macros trip it
+        "-bugprone-macro-parentheses",
+        "performance-*",
+    )
+)
+SOURCES = {".c", ".cc", ".cpp", ".cxx"}
+SKIP_DIRS = ("build", "managed_components")
+DROP = {"-fno-shrink-wrap", "-fstrict-volatile-bitfields", "-fno-tree-switch-conversion",
+        "-fno-test-coverage"}  # fmt: skip
+RENAME = {"-mlongcalls": "-mlong-calls"}
+PREFIX_MAP = re.compile(r"^-f(macro|debug|file)-prefix-map=")
+UNKNOWN = re.compile(r"unknown argument: '([^']+)'")
+XTENSA = re.compile(r"xtensa-(esp32\w*)-elf-")  # xtensa-esp32-elf-gcc, xtensa-esp32s3-elf-g++
+DYNCONFIG = re.compile(r"-mdynconfig=xtensa_(esp32\w*)\.so")  # xtensa-esp-elf-gcc's chip flag
+MAX_RETRIES = 3
+
+
+def project_files(project: Path, commands: list[dict[str, object]]) -> list[dict[str, object]]:
+    keep = []
+    for entry in commands:
+        path = Path(str(entry["directory"]), str(entry["file"])).resolve()
+        rel = path.relative_to(project) if path.is_relative_to(project) else None
+        if rel is None or rel.parts[0] in SKIP_DIRS or path.suffix not in SOURCES:
+            continue
+        keep.append(entry)
+    return keep
+
+
+@cache
+def system_includes(compiler: str) -> tuple[str, ...]:
+    """gcc's built-in include directories, which clang does not know."""
+    proc = subprocess.run(  # noqa: S603 - argument list from the build's own compiler
+        [compiler, "-xc", "-E", "-v", os.devnull], capture_output=True, text=True, check=False
+    )
+    lines = proc.stderr.splitlines()
+    try:
+        start = lines.index("#include <...> search starts here:") + 1
+        end = lines.index("End of search list.")
+    except ValueError:
+        return ()
+    return tuple(arg for d in lines[start:end] for arg in ("-isystem", d.strip()))
+
+
+def clang_args(entry: dict[str, object]) -> list[str]:
+    raw = entry.get("arguments")
+    args = list(raw) if isinstance(raw, list) else shlex.split(str(entry["command"]))
+    compiler, rest, out = args[0], args[1:], []
+    skip_next = False
+    for arg in rest:
+        if skip_next:
+            skip_next = False
+        elif arg in ("-o", "-c"):
+            skip_next = arg == "-o"
+        elif arg in DROP or PREFIX_MAP.match(arg) or arg == str(entry["file"]):
+            continue
+        else:
+            out.append(RENAME.get(arg, arg))
+    return [*target(compiler, out), *out, *system_includes(compiler)]
+
+
+def target(compiler: str, args: list[str]) -> list[str]:
+    """clang's target for gcc's compiler, as ESP-IDF's toolchain-clang-<chip>.cmake sets it.
+
+    Without it clang parses for the host, and ESP-IDF headers take the wrong branch
+    (esp_cpu.h includes riscv/csr.h unless __XTENSA__ is defined).
+    """
+    name = os.path.basename(compiler)
+    chip = XTENSA.search(name) or next(filter(None, map(DYNCONFIG.fullmatch, args)), None)
+    if chip:
+        return ["--target=xtensa-esp-elf", f"-mcpu={chip.group(1)}"]
+    if name.startswith("riscv32-esp-elf-"):
+        return ["--target=riscv32-esp-elf"]  # -march/-mabi come with gcc's own flags
+    return []
+
+
+def tidy(project: Path, entry: dict[str, object], own_config: bool) -> tuple[bool, str]:
+    args = clang_args(entry)
+    file = str(Path(str(entry["directory"]), str(entry["file"])))
+    options = [] if own_config else [f"-checks={CHECKS}"]
+    for _ in range(MAX_RETRIES + 1):
+        proc = subprocess.run(  # noqa: S603 - argument list, no shell
+            [CLANG_TIDY, "--quiet", *options, "-warnings-as-errors=*",
+             f"-header-filter=^{re.escape(str(project))}/",
+             f"-exclude-header-filter=/({'|'.join(SKIP_DIRS)})/",
+             file, "--", *args],  # fmt: skip
+            capture_output=True, text=True, cwd=str(entry["directory"]), check=False,
+        )  # fmt: skip
+        output = proc.stdout + proc.stderr
+        unknown = set(UNKNOWN.findall(output))
+        if not unknown:
+            return proc.returncode == 0, output
+        args = [a for a in args if a not in unknown]  # a flag of a chip not listed in DROP
+    return False, output
+
+
+def main() -> int:
+    project = Path.cwd().resolve()
+    db = project / "build" / "compile_commands.json"
+    if not db.is_file():
+        print(f"fab-idf-clang-tidy: {db} not found; run idf.py build first", file=sys.stderr)
+        return 2
+    entries = project_files(project, json.loads(db.read_text()))
+    own_config = (project / ".clang-tidy").is_file()
+    print(f"clang-tidy: {len(entries)} file(s), checks from "
+          f"{'.clang-tidy' if own_config else 'fab'}", flush=True)  # fmt: skip
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
+        results = list(pool.map(lambda e: tidy(project, e, own_config), entries))
+    failed = 0
+    for ok, output in results:
+        if not ok:
+            failed += 1
+        text = "\n".join(
+            line for line in output.splitlines()
+            if not line.startswith(("Suppressed ", "Use -header-filter", "Use -system-headers"))
+            and not re.fullmatch(r"\d+ warnings?( and \d+ errors?)? generated\.", line)
+        )  # fmt: skip
+        if text.strip():
+            print(text, flush=True)
+    print(f"clang-tidy: {failed} of {len(entries)} file(s) with findings", flush=True)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

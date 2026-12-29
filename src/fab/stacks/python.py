@@ -44,6 +44,7 @@ Python stack rules:
 
 class PythonProfile:
     id = "python"
+    noise = ("build/**", "dist/**", "*.egg-info/**", "htmlcov/**")
     toolchain: tuple[str, ...] = ("uv",)
 
     def detect(self, workspace: Path) -> bool:

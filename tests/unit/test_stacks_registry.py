@@ -9,7 +9,8 @@ from pydantic import ValidationError
 from fab.domain.enums import CheckKind
 from fab.stacks.base import CheckSpec, StackProfile, doctor, ordered
 from fab.stacks.python import PythonProfile
-from fab.stacks.registry import ENTRY_POINT_GROUP, Registry, StackError
+from fab.stacks.registry import ENTRY_POINT_GROUP, Registry, StackError, stack_noise
+from fab.stacks.rust import RustProfile
 
 
 class DummyProfile:
@@ -180,3 +181,10 @@ def test_check_spec_validation(fields: dict[str, object]) -> None:
     base: dict[str, object] = {"name": "x", "kind": CheckKind.UNIT, "command": ("x",)}
     with pytest.raises(ValidationError):
         CheckSpec.model_validate(base | fields)
+
+
+def test_stack_noise_comes_from_the_profile() -> None:
+    registry = Registry([RustProfile(), DummyProfile("plain")])
+    assert stack_noise(registry, "rust") == ("target/**",)
+    assert stack_noise(registry, "plain") == ()  # no noise attribute
+    assert stack_noise(registry, None) == () and stack_noise(registry, "gone") == ()

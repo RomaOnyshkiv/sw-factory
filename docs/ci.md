@@ -4,22 +4,29 @@ Two CI systems run the same checks:
 
 | System | Where | Triggers | What |
 |---|---|---|---|
-| GitHub Actions (`.github/workflows/ci.yml`) | GitHub-hosted runners | push to `main`, every PR | lint, mypy, bandit; unit tests on Python 3.13 and 3.14 |
+| GitHub Actions (`.github/workflows/ci.yml`) | GitHub-hosted runners | push to `main`, every PR | lint, mypy, bandit; unit tests on Python 3.13 and 3.14; integration tests; the coverage gate |
 | GitHub Actions (`.github/workflows/images.yml`) | GitHub-hosted runners | PRs touching the images, push to `main`, tags `v*` | fabric + goose images for `linux/amd64` and `linux/arm64` (QEMU); docker and k8s (k3d) smoke tests; **tags push** to GHCR |
-| Jenkins (`Jenkinsfile`) | Raspberry Pi (arm64) | **every branch and PR** (multibranch) | setup, lint, unit (+ coverage), integration (needs Docker), images (native arm64), docker smoke; **`main` and tags push** `-arm64` tags |
+| Jenkins (`Jenkinsfile`) | Raspberry Pi (arm64) | **every branch and PR** (multibranch) | setup, lint, unit, integration (needs Docker) + the coverage gate, images (native arm64), docker smoke; **`main` and tags push** `-arm64` tags |
 
 The Jenkins stage logic lives in `scripts/ci.sh`, so you can reproduce any stage locally:
 
 ```bash
 scripts/ci.sh setup         # installs uv into .ci-venv if missing, then uv sync --locked
 scripts/ci.sh lint          # ruff, ruff format --check, mypy, bandit
-scripts/ci.sh unit          # pytest tests/unit + coverage -> reports/
-scripts/ci.sh integration   # pytest tests/integration; exit 3 if Docker is unavailable
+scripts/ci.sh unit          # pytest tests/unit tests/stacks; coverage data -> reports/cov-unit.data
+scripts/ci.sh integration   # pytest tests/integration tests/e2e (exit 3 without Docker), then the coverage gate
 scripts/ci.sh images        # docker build both images for this machine's arch (fab-*:local, fab-*:$IMAGE_TAG)
 scripts/ci.sh smoke         # fab --deploy docker + a whole task through the stack (FAB_DOCKER_TESTS=1)
 scripts/stack-tests.sh [marker]  # tests/stacks inside the goose image, e.g. stack_java (also a job in images.yml)
 scripts/ci.sh push          # tag + push ghcr.io/<owner>/fab-*:$PUSH_TAG-<arch> (GHCR_USER/GHCR_TOKEN/GHCR_OWNER)
 ```
+
+**Coverage gate** (`scripts/coverage-gate.sh DATA_FILE... [--xml PATH]`): it combines the unit
+and integration coverage data and fails below **85 %** for the whole code base, or below
+**100 % branch coverage** for the engine (`src/fab/engine`). On GitHub it is the `coverage` job;
+on Jenkins it ends the integration stage and writes `reports/coverage.xml` for the coverage
+plug-in. Code that cannot run on purpose is marked `# pragma: no cover - <why>`; anything else in
+the engine needs a test.
 
 ## Images
 

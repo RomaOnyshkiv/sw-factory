@@ -1,0 +1,5 @@
+build/
+managed_components/
+host_test/build-linux/
+sdkconfig
+sdkconfig.old

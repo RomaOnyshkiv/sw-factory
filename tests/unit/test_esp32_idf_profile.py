@@ -33,13 +33,14 @@ def test_checks_in_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     specs = PROFILE.checks(project(tmp_path, **{"main/main.c": "", "host_test/main/t.c": ""}))
     assert [(s.name, s.kind) for s in specs] == [
         ("idf.py build", CheckKind.BUILD), ("unity host", CheckKind.UNIT),
-        ("cppcheck", CheckKind.STATIC),
+        ("cppcheck", CheckKind.STATIC), ("clang-tidy", CheckKind.STATIC),
     ]  # fmt: skip
     assert specs[0].command == ("idf.py", "-D", "IDF_TARGET=esp32", "build")
     assert specs[0].timeout_s == specs[1].timeout_s == 1800
     assert specs[1].command == ("fab-idf-host-test", "host_test")
     assert specs[2].command[-2:] == ("main", "host_test/main")  # components/ absent
     assert "--error-exitcode=1" in specs[2].command
+    assert specs[3].command == ("fab-idf-clang-tidy",)
 
 
 def test_target_comes_from_the_project_then_the_setting(

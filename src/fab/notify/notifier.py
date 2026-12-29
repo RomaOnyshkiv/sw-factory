@@ -24,6 +24,7 @@ from fab import __version__
 from fab.config import Mode, Settings
 from fab.domain.enums import Status
 from fab.domain.models import Task, utc_now
+from fab.logging import Redactor
 from fab.proc import child_env
 
 log = logging.getLogger("fab.notify")
@@ -211,8 +212,12 @@ _OSASCRIPT = (
 class Notifier:
     """Fan a status change out to every sink, in the background."""
 
-    def __init__(self, sinks: Sequence[Sink] = ()) -> None:
+    def __init__(
+        self, sinks: Sequence[Sink] = (), *, redact: Callable[[str], str] | None = None
+    ) -> None:
         self.sinks = tuple(sinks)
+        self.redact = redact or Redactor([])
+        """Masks secrets in every payload (SPEC §8); sinks only ever see the masked one."""
         self._pending: set[asyncio.Task[None]] = set()
         self._last: dict[tuple[str, str], asyncio.Task[None]] = {}
 
@@ -231,7 +236,9 @@ class Notifier:
         sinks = [sink for sink in self.sinks if task.status in sink.statuses]
         if not sinks:
             return
-        payload = event(task, previous)
+        payload = {
+            k: self.redact(v) if isinstance(v, str) else v for k, v in event(task, previous).items()
+        }
         for sink in sinks:
             key = (sink.name, task.id)
             job = asyncio.get_running_loop().create_task(
@@ -275,4 +282,4 @@ def build_notifier(settings: Settings) -> Notifier:
         sinks.append(WebhookSink(settings.webhook_url))
     if settings.desktop_notify and settings.mode is Mode.LOCAL:
         sinks.append(DesktopSink())
-    return Notifier(sinks)
+    return Notifier(sinks, redact=Redactor.from_settings(settings))
