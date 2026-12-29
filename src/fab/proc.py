@@ -89,12 +89,12 @@ async def run_process(
             env=dict(env) if env is not None else child_env(os.environ),
             start_new_session=True,  # own process group: we can kill it and its children
         )
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
+        # NotADirectoryError is not always about cwd: a PATH entry that is a file (such as
+        # /usr/bin/java) raises it for a command that is found nowhere.
         if not await asyncio.to_thread(cwd.is_dir):
             return ProcessResult(Outcome.NOT_FOUND, note=f"workspace is not a directory: {cwd}")
         return ProcessResult(Outcome.NOT_FOUND, note=f"command not found: {argv[0]}")
-    except NotADirectoryError:
-        return ProcessResult(Outcome.NOT_FOUND, note=f"workspace is not a directory: {cwd}")
 
     pump = asyncio.create_task(_pump(proc, on_output))
     waiter = asyncio.create_task(proc.wait())
