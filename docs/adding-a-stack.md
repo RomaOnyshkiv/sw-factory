@@ -8,10 +8,10 @@ code (SPEC §3a, SC-16).
 A stack can live in two places:
 
 - **In this repository**, as `src/fab/stacks/<module>.py` with an entry in `pyproject.toml` and
-  `deploy/toolchains/<id>.sh`. The built-in stacks (python, java, node, rust and the four
+  `deploy/toolchains/<id>.sh`. The built-in stacks (python, java, node, rust, go and the four
   ESP32 ones) work this way.
-- **In its own package**, installed next to fab. `tests/fixtures/fab_stack_go_dummy` is a
-  complete example (a `go` stack), and `tests/integration/test_stack_plugin.py` proves it: built
+- **In its own package**, installed next to fab. `tests/fixtures/fab_stack_zig_dummy` is a
+  complete example (a `zig` stack), and `tests/integration/test_stack_plugin.py` proves it: built
   and installed outside the repository, it shows up in `fab --stacks`, `GET /stacks` and
   detection.
 
@@ -24,22 +24,24 @@ from fab.domain.enums import CheckKind
 from fab.stacks.base import CheckSpec
 
 
-class GoProfile:
-    id = "go"                                  # the stack id: lowercase, unique
-    toolchain: tuple[str, ...] = ("go", "gofmt")  # binaries `fab --doctor` looks for
+class ZigProfile:
+    id = "zig"                                 # the stack id: lowercase, unique
+    toolchain: tuple[str, ...] = ("zig",)      # binaries `fab --doctor` looks for
 
     def detect(self, workspace: Path) -> bool:
-        return (workspace / "go.mod").is_file()
+        return (workspace / "build.zig").is_file()
 
     def checks(self, workspace: Path) -> list[CheckSpec]:
         return [
-            CheckSpec(name="go build", kind=CheckKind.BUILD, command=("go", "build", "./...")),
-            CheckSpec(name="go test", kind=CheckKind.UNIT, command=("go", "test", "./...")),
-            CheckSpec(name="go vet", kind=CheckKind.STATIC, command=("go", "vet", "./...")),
+            CheckSpec(name="zig build", kind=CheckKind.BUILD, command=("zig", "build")),
+            CheckSpec(name="zig test", kind=CheckKind.UNIT, command=("zig", "build", "test")),
+            CheckSpec(
+                name="zig fmt", kind=CheckKind.STATIC, command=("zig", "fmt", "--check", ".")
+            ),
         ]
 
     def prompt_context(self) -> str:
-        return "go stack rules:\n- Unit tests are *_test.go files run by `go test ./...`.\n"
+        return "zig stack rules:\n- Unit tests are `test` blocks run by `zig build test`.\n"
 ```
 
 The protocol is `fab.stacks.base.StackProfile`:
@@ -80,7 +82,7 @@ In the package's `pyproject.toml`:
 
 ```toml
 [project.entry-points."fab.stacks"]
-go = "fab_stack_go_dummy:GoProfile"
+zig = "fab_stack_zig_dummy:ZigProfile"
 ```
 
 The value is a class (instantiated with no arguments) or an instance. On start-up fab loads
@@ -88,7 +90,7 @@ every `fab.stacks` entry point. A profile that fails to import, does not impleme
 protocol, or has an `id` different from its entry point name stops start-up with a message
 naming it. Two profiles with the same id are an error too.
 
-`FAB_ENABLED_STACKS=go,python` limits fab to the listed stacks; empty means all.
+`FAB_ENABLED_STACKS=zig,python` limits fab to the listed stacks; empty means all.
 
 ## 3. The toolchain installer
 
@@ -100,7 +102,7 @@ naming it. Two profiles with the same id are an error too.
 - end by printing the tool's version.
 
 Put caches under `/cache` (a volume) and the tools under `/opt` or `/usr/local`. For examples,
-see `deploy/toolchains/rust.sh` and the plug-in's `src/fab_stack_go_dummy/toolchain/go.sh`.
+see `deploy/toolchains/go.sh` and the plug-in's `src/fab_stack_zig_dummy/toolchain/zig.sh`.
 
 In this repository, `deploy/toolchains/install.sh` runs every `<id>.sh` (or the ones in the
 `FAB_STACKS` build arg). An external package ships its script inside the package.
@@ -119,7 +121,7 @@ Derived images for docker or k8s:
 FROM fab-fabric:local
 USER root
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
-RUN uv pip install --python /opt/fab/bin/python fab-stack-go-dummy
+RUN uv pip install --python /opt/fab/bin/python fab-stack-zig-dummy
 USER 10001
 ```
 
@@ -127,8 +129,8 @@ USER 10001
 # goose: the toolchain
 FROM fab-goose:local
 USER root
-COPY go.sh /tmp/go.sh
-RUN sh /tmp/go.sh && rm /tmp/go.sh
+COPY zig.sh /tmp/zig.sh
+RUN sh /tmp/zig.sh && rm /tmp/zig.sh
 USER 10001
 ```
 

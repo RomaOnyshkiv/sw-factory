@@ -1,9 +1,9 @@
 """SC-16 (T32): a stack shipped as its own package needs no engine change.
 
-``tests/fixtures/fab_stack_go_dummy`` is built into a real wheel and installed into a separate
+``tests/fixtures/fab_stack_zig_dummy`` is built into a real wheel and installed into a separate
 directory (never into the project's environment). With that directory on the path, fab's entry
-point lookup finds the ``go`` profile: ``fab --stacks`` lists it, ``GET /stacks`` reports it,
-detection picks it for a Go module and its checks are planned. Without it, fab knows no ``go``.
+point lookup finds the ``zig`` profile: ``fab --stacks`` lists it, ``GET /stacks`` reports it,
+detection picks it for a Zig package and its checks are planned. Without it, fab knows no ``zig``.
 """
 
 from __future__ import annotations
@@ -39,9 +39,9 @@ from tests.integration.test_api import Db
 from tests.integration.test_api import checkpointer as checkpointer  # noqa: F401 - fixture
 
 pytestmark = pytest.mark.integration
-PLUGIN = Path(__file__).parents[1] / "fixtures" / "fab_stack_go_dummy"
+PLUGIN = Path(__file__).parents[1] / "fixtures" / "fab_stack_zig_dummy"
 BUILTIN = {
-    "python", "java", "node", "rust",
+    "python", "java", "node", "rust", "go",
     "esp32-micropython", "esp32-circuitpython", "esp32-idf", "esp32-platformio",
 }  # fmt: skip
 KEY = "k-" + "p" * 30
@@ -58,9 +58,9 @@ def plugin_site(tmp_path_factory: pytest.TempPathFactory) -> Path:
     subprocess.run(  # noqa: S603 - fixed argv
         [uv, "build", "--wheel", "--quiet", "--out-dir", str(dist), str(PLUGIN)], check=True
     )
-    [wheel] = dist.glob("fab_stack_go_dummy-*.whl")
+    [wheel] = dist.glob("fab_stack_zig_dummy-*.whl")
     names = zipfile.ZipFile(wheel).namelist()
-    assert "fab_stack_go_dummy/toolchain/go.sh" in names  # the installer ships with the stack
+    assert "fab_stack_zig_dummy/toolchain/zig.sh" in names  # the installer ships with the stack
     subprocess.run(  # noqa: S603 - fixed argv
         [uv, "pip", "install", "--quiet", "--no-deps", "--python", sys.executable,
          "--target", str(site), str(wheel)],
@@ -84,10 +84,10 @@ def test_fab_stacks_lists_the_plugin_only_when_installed(plugin_site: Path, tmp_
             text=True,
             check=True,
         ).stdout
-        return {line.split()[0] for line in out.splitlines() if line.strip()} & (BUILTIN | {"go"})
+        return {line.split()[0] for line in out.splitlines() if line.strip()} & (BUILTIN | {"zig"})
 
     assert stacks(None) == BUILTIN
-    assert stacks(str(plugin_site)) == BUILTIN | {"go"}
+    assert stacks(str(plugin_site)) == BUILTIN | {"zig"}
 
 
 def test_the_plugin_detects_plans_and_shows_its_installer(
@@ -95,27 +95,27 @@ def test_the_plugin_detects_plans_and_shows_its_installer(
 ) -> None:
     monkeypatch.syspath_prepend(str(plugin_site))
     registry = Registry.from_entry_points()
-    assert set(registry.ids) == BUILTIN | {"go"}
+    assert set(registry.ids) == BUILTIN | {"zig"}
 
-    module = tmp_path / "hello"
-    module.mkdir()
-    (module / "go.mod").write_text("module example.com/hello\n\ngo 1.27\n")
-    (module / "main.go").write_text("package main\n\nfunc main() {}\n")
-    assert registry.detect(module) == ["go"]
+    package = tmp_path / "hello"
+    package.mkdir()
+    (package / "build.zig").write_text('const std = @import("std");\n')
+    (package / "src").mkdir()
+    (package / "src" / "main.zig").write_text("pub fn main() void {}\n")
+    assert registry.detect(package) == ["zig"]
 
-    go = registry.get("go")
-    planned = [(c.name, c.kind) for c in go.checks(module)]
+    zig = registry.get("zig")
+    planned = [(c.name, c.kind) for c in zig.checks(package)]
     assert planned == [
-        ("go build", CheckKind.BUILD),
-        ("go test", CheckKind.UNIT),
-        ("go vet", CheckKind.STATIC),
-        ("gofmt", CheckKind.STATIC),
+        ("zig build", CheckKind.BUILD),
+        ("zig test", CheckKind.UNIT),
+        ("zig fmt", CheckKind.STATIC),
     ]
-    assert "gofmt" in go.prompt_context()
-    assert doctor(go).stack == "go"
-    installer = plugin_site / "fab_stack_go_dummy" / "toolchain" / "go.sh"
+    assert "zig fmt" in zig.prompt_context()
+    assert doctor(zig).stack == "zig"
+    installer = plugin_site / "fab_stack_zig_dummy" / "toolchain" / "zig.sh"
     assert installer.is_file() and "sha256sum -c" in installer.read_text()
-    assert not (Path(__file__).parents[2] / "deploy" / "toolchains" / "go.sh").exists()
+    assert not (Path(__file__).parents[2] / "deploy" / "toolchains" / "zig.sh").exists()
 
 
 @pytest.fixture
@@ -146,7 +146,7 @@ async def test_get_stacks_reports_the_plugin(api: httpx.AsyncClient) -> None:
     r = await api.get("/api/v1/stacks", headers={"Authorization": f"Bearer {KEY}"})
     assert r.status_code == 200
     rows = {row["id"]: row for row in r.json()}
-    assert set(rows) == BUILTIN | {"go"}
-    has_go = shutil.which("go") is not None and shutil.which("gofmt") is not None
-    assert rows["go"]["available"] is has_go
-    assert set(rows["go"]["missing_tools"]) == (set() if has_go else {"go", "gofmt"})
+    assert set(rows) == BUILTIN | {"zig"}
+    has_zig = shutil.which("zig") is not None
+    assert rows["zig"]["available"] is has_zig
+    assert set(rows["zig"]["missing_tools"]) == (set() if has_zig else {"zig"})

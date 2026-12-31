@@ -55,10 +55,28 @@ def write(root: Path, files: dict[str, str]) -> Path:
             FileTests(2, 1),
         ),
         ("tests/foo_test.cpp", "TEST(Foo, Bar) {}\nTEST_F(Fx, DISABLED_Baz) {}\n", FileTests(2, 1)),
+        (
+            "pkg/calc/calc_test.go",
+            'func TestMain(m *testing.M) {}\nfunc TestAdd(t *testing.T) {\n\tt.Skip("x")\n}\n'
+            "func FuzzAdd(f *testing.F) {}\n// func TestOld(t *testing.T) {}\n"
+            "func helper(tb testing.TB) { tb.SkipNow() }\n",
+            FileTests(2, 2),
+        ),
     ],
 )
 def test_inventory_per_language(tmp_path: Path, rel: str, text: str, expected: FileTests) -> None:
     assert snapshot(write(tmp_path, {rel: text})) == {rel: expected}
+
+
+def test_go_counts_only_test_files_and_skips_vendor(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        {
+            "pkg/reader.go": "func TestLike() {}\nfunc f(r R) { r.Skip(4) }\n",
+            "vendor/x/y/y_test.go": "func TestY(t *testing.T) {}\n",
+        },
+    )
+    assert snapshot(tmp_path) == {}
 
 
 def test_files_without_tests_and_ignored_dirs_are_not_listed(tmp_path: Path) -> None:

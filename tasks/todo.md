@@ -241,3 +241,13 @@ Each stack task contains its profile, toolchain installer, `passing`/`failing` s
 
 ### ✅ Checkpoint 8: every success criterion met. Tag `v0.1.0`
 - Released as `v0.1.0` (2026-12-28, version bumped from 0.1.0.dev0 in the release PR) at the user's request, with the Raspberry Pi acceptance run (SC-1 to SC-18 in docker mode on the Pi, docs/acceptance.md) and Checkpoint 6 on the Pi (Jenkins) still to be checked on the real device.
+
+---
+
+## Phase 9: More stacks
+
+- [x] **T34: go** (S). go build/test, gofmt, go vet, staticcheck, govulncheck.
+  - Acceptance: detects `go.mod` or `go.work`; unit and `//go:build integration` tests run; a failing test, unformatted file, vet finding, staticcheck finding and vulnerable dependency are each caught by their own check; the test guard counts Go tests and `t.Skip`; the dummy plug-in of SC-16 no longer takes the `go` id.
+  - Verify: `uv run pytest tests/unit/test_go_profile.py tests/unit/test_test_guard.py`, `scripts/stack-tests.sh stack_go`, `uv run pytest tests/integration/test_stack_plugin.py`
+  - Deps: T22 · Files: `stacks/go.py`, `toolchains/go.sh`, `toolchains/fab-gofmt-check`, `engine/test_guard.py`, `Dockerfile.goose`, samples, tests
+  - Done (2026-12-31): Go 1.27.5 (sha256 from go.dev), staticcheck 2026.2.2 (v0.8.2) and govulncheck v1.11.0 built from pinned module versions; GOPATH/GOMODCACHE/GOCACHE on /cache, `GOTOOLCHAIN=local`. Findings: `./...` matches nothing in a `go.work` workspace whose root is not a module (fab uses the `use` dirs), and govulncheck needs a `go.mod` where it starts (one `-C <module>` run per module); `go test` already runs part of vet (printf etc.), so the vet sample uses copylocks. Stack tests 8 passed on arm64 (module with integration tests, two-module workspace, failing integration test, failing unit, gofmt, vet copylocks, staticcheck U1000, govulncheck GO-2020-0015 via golang.org/x/text v0.3.0). The SC-16 dummy plug-in is now `zig` (`fab_stack_zig_dummy`, Zig 0.17.1 installer). Goose image 5.52 GB with every stack (was 5.12).

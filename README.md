@@ -92,6 +92,7 @@ published to GHCR; see [docs/ci.md](docs/ci.md).
 | `java` | Maven or Gradle: JUnit 5, Failsafe, Checkstyle, SpotBugs (JDK 21) |
 | `node` | npm, pnpm or yarn: build, test, tsc, eslint, audit (Node 24) |
 | `rust` | cargo build and test, rustfmt, clippy `-D warnings`, cargo-audit |
+| `go` | go build and test (integration-tagged tests too), gofmt, go vet, staticcheck, govulncheck |
 | `esp32-micropython` | mpy-cross, host pytest, MicroPython unix-port tests, ruff, mypy with board stubs |
 | `esp32-circuitpython` | mpy-cross, host pytest, ruff, mypy with CircuitPython stubs |
 | `esp32-idf` | ESP-IDF v5.5 `idf.py build`, Unity tests on the linux target, cppcheck, clang-tidy; firmware `.bin` kept as an artifact |

@@ -44,6 +44,7 @@ IGNORED_DIRS = frozenset(
         ".gradle",
         ".pio",
         "managed_components",
+        "vendor",  # vendored Go modules
     }
 )
 
@@ -80,6 +81,12 @@ _RUST = _Lang(
     tests=re.compile(r"#\[(?:tokio::)?test\b"),
     skips=re.compile(r"#\[ignore\b"),
 )
+_GO = _Lang(
+    # TestMain is the package's test entry point, not a test
+    tests=re.compile(r"^func[ \t]+(?:Test(?!Main\b)|Fuzz)\w*[ \t]*\(", _M),
+    skips=re.compile(r"\.Skip(?:Now|f)?[ \t]*\("),
+    test_paths_only=True,  # go test only reads *_test.go
+)
 _C = _Lang(
     tests=re.compile(
         r"\bTEST_CASE[ \t]*\(|\bTEST(?:_F|_P)?[ \t]*\(|^[ \t]*void[ \t]+test_\w+[ \t]*\(", _M
@@ -99,12 +106,15 @@ LANGUAGES: dict[str, _Lang] = {
     ".java": _JVM,
     ".kt": _JVM,
     ".rs": _RUST,
+    ".go": _GO,
     ".c": _C,
     ".cc": _C,
     ".cpp": _C,
     ".cxx": _C,
 }
-_TEST_PATH = re.compile(r"(?:^|/)(?:tests?|__tests__|e2e|spec)/|\.(?:test|spec)\.[cm]?[jt]sx?$")
+_TEST_PATH = re.compile(
+    r"(?:^|/)(?:tests?|__tests__|e2e|spec)/|\.(?:test|spec)\.[cm]?[jt]sx?$|_test\.go$"
+)
 
 
 @dataclass(frozen=True)

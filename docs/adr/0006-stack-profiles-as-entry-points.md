@@ -13,7 +13,7 @@ Detection may be overridden by `--stack` or a committed `.fab/stack`.
 
 **Consequences.**
 - A new language is a package plus an installer.
-  `tests/integration/test_stack_plugin.py` installs an external `go` stack and sees it listed
+  `tests/integration/test_stack_plugin.py` installs an external `zig` stack and sees it listed
   with no engine change. See `docs/adding-a-stack.md`.
 - The engine runs checks in a fixed order and stops at a failed build. It treats every stack
   the same.
