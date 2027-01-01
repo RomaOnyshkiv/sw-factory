@@ -3,12 +3,13 @@
 from collections.abc import AsyncIterator, Iterator
 
 import pytest
-from pymongo import AsyncMongoClient
+from pymongo import AsyncMongoClient, MongoClient
 from pymongo.asynchronous.database import AsyncDatabase
 
 from fab.db.mongo import create_client, ensure_indexes
 
 MONGO_IMAGE = "mongo:7"
+MONGO_READY_TIMEOUT_MS = 60_000
 
 
 def _docker_available() -> bool:
@@ -28,7 +29,15 @@ def mongo_url() -> Iterator[str]:
     from testcontainers.community.mongodb import MongoDbContainer
 
     with MongoDbContainer(MONGO_IMAGE) as container:
-        yield container.get_connection_url()
+        url = container.get_connection_url()
+        # testcontainers waits for the log line "Waiting for connections", but the image's temporary
+        # init server prints it too, before the real one starts. On a slow disk (Raspberry Pi) that
+        # restart outlasts the client's timeout, so wait until the real server answers.
+        with MongoClient[dict[str, object]](
+            url, serverSelectionTimeoutMS=MONGO_READY_TIMEOUT_MS
+        ) as client:
+            client.admin.command("ping")
+        yield url
 
 
 @pytest.fixture
