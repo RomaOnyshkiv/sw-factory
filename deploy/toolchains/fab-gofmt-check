@@ -1,0 +1,17 @@
+#!/bin/sh
+# The go stack's format check (T34): fail when gofmt would change any .go file of the project,
+# and show the diff. `gofmt -l` alone exits 0 even when it lists files. vendor/ (third-party code)
+# and testdata/ (inputs the go tool ignores) are left out, like the go tool does.
+set -eu
+list=$(mktemp)
+trap 'rm -f "$list"' EXIT
+find . \( -name .git -o -name vendor -o -name testdata -o -name node_modules -o -name .fab \) \
+  -prune -o -type f -name '*.go' -print | LC_ALL=C sort > "$list"
+[ -s "$list" ] || exit 0
+# gofmt exits non-zero on a syntax error; its message is the evidence then
+bad=$(tr '\n' '\0' < "$list" | xargs -0 gofmt -l) || exit 1
+[ -z "$bad" ] && exit 0
+echo "gofmt would reformat these files (run gofmt -w on them):"
+printf '%s\n' "$bad"
+printf '%s\n' "$bad" | while IFS= read -r file; do gofmt -d "$file"; done
+exit 1

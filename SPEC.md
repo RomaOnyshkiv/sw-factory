@@ -39,7 +39,7 @@ I also give **one destination**: a GitHub repository URL, or a local path.
 - AC: A Jira source is fetched through the Jira REST API (title, description, acceptance criteria, comments).
 - AC: A task is created in MongoDB with status `queued` and a short name (Jira key, or a summary of 5 words or fewer).
 
-**US-1a Target stack.** The factory builds software in the stacks listed in §2a: Python, Java, Node, Rust,
+**US-1a Target stack.** The factory builds software in the stacks listed in §2a: Python, Java, Node, Rust, Go,
 and ESP32 firmware (MicroPython, CircuitPython, C, C++).
 - AC: The stack is detected from an existing repo (manifest files). For new projects it is chosen in PLAN from the requirements.
   The user can force it with `--stack` / `"stack"` in the REST body.
@@ -163,6 +163,7 @@ These are the stacks of the *generated* software, not of the fabric itself. Each
 | `java` | `pom.xml` (Maven wins), `build.gradle(.kts)`, `settings.gradle(.kts)` | `mvn test-compile` / `gradle assemble testClasses` (`./mvnw` / `./gradlew` when present and executable) | `mvn test` / `gradle test` (JUnit 5) | `mvn failsafe:integration-test failsafe:verify` (`*IT`) / `gradle integrationTest` if the build defines it | the project's own Checkstyle and SpotBugs: `mvn checkstyle:check`, `mvn compile spotbugs:check` / `gradle checkstyleMain`, `gradle spotbugsMain` (a build without them fails those checks; goose is told how to add them); JDK 21 (Temurin), Maven 3.9, Gradle 9 in the goose image |
 | `node` | `package.json`; pm from the lockfile (`pnpm-lock.yaml` pnpm, `yarn.lock` yarn, else npm), or `packageManager` without one; pnpm/yarn via corepack | frozen install (`npm ci` / `pnpm install --frozen-lockfile` / `yarn install --immutable` (Berry) or `--frozen-lockfile`) + `run build` if present | `run test` (jest/vitest) | `run test:integration`, `run test:e2e` (Playwright) if present | `tsc --noEmit` (if `tsconfig.json`), `run lint` or `eslint .`, production audit at `high`; Node 24 LTS in the goose image |
 | `rust` | `Cargo.toml` (package or workspace; every command `--workspace`) | `cargo build --all-targets` (`--locked` when `Cargo.lock` is committed, on every cargo step) | `cargo test --lib --bins` (`--lib` only with a `src/lib.rs`) | `cargo test --test '*'` when a `tests/` dir exists | `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo audit`; Rust 1.101.0 (rustup, minimal + clippy/rustfmt) and cargo-audit 0.23.0 in the goose image |
+| `go` | `go.mod` (one module) or `go.work` (packages: its `use` directories, since `./...` matches nothing in a workspace whose root is not a module) | `go build ./...` (Go refuses stale `go.mod`/`go.sum` itself; `GOTOOLCHAIN=local`, so no toolchain downloads) | `go test ./...` | `go test -tags=integration ./...` when some `*_test.go` has a `//go:build ... integration` constraint | `fab-gofmt-check` (`gofmt -l` lists nothing; vendor/ and testdata/ left out), `go vet`, `staticcheck`, `govulncheck` (one `-C <module>` run per workspace module); with integration tests, `-tags=integration` on the analysers too; Go 1.27.5, staticcheck 2026.2.2 and govulncheck 1.11.0 in the goose image (T34) |
 | `esp32-micropython` | `.fab/stack`, or `boot.py`/`main.py` importing `machine`/`network`/`esp32`, or `micropython` in `requirements*.txt` (supersedes `python`) | `fab-mpy-compile mpy-cross .`: every module through MicroPython 1.29's `mpy-cross`, output discarded | pytest on host CPython (`tests/`, minus `tests/unix` and `tests/hil`; root and `lib/` importable; fakes for the hardware) + `fab-mpy-test`: `tests/unix/test_*.py` (`unittest`) on the MicroPython unix port when present (host tests then optional) | HIL (T31): `fab-mpy-hil`, `tests/hil/test_*.py` functions on the board via mpremote | `ruff check .`, `mypy --config-file /opt/micropython/mypy.ini .` (micropython-esp32-stubs 1.29.0.post1 baked into the image) |
 | `esp32-circuitpython` | `.fab/stack`, or `code.py` with `lib/`, `boot.py`, `settings.toml` or `import board` (supersedes `python`) | `fab-mpy-compile mpy-cross-circuitpython .` (CircuitPython 11.0.1's `mpy-cross`) | pytest on host CPython (`tests/`, required; only `lib/` importable, as root `code.py` would shadow stdlib `code`) with fakes for `board`/`digitalio` objects | HIL (T31): `fab-mpy-hil --circuitpython` (experimental) | `ruff check .`, `mypy` with `circuitpython-stubs==11.0.1` (generic: per-board pin names are marked `# type: ignore[attr-defined]`) |
 | `esp32-idf` (C/C++) | top-level `CMakeLists.txt` including ESP-IDF's `project.cmake` | `idf.py build` (ESP-IDF v5.5.7; `-D IDF_TARGET=<chip>` unless an `sdkconfig` exists: `CONFIG_IDF_TARGET` from `sdkconfig.defaults`, else `FAB_ESP32_TARGET`; ESP-IDF's own `-Werror=all`) | `fab-idf-host-test host_test`: the required `host_test/` app built for the `linux` target and run; exit 0 and a Unity `N Tests 0 Failures` line | HIL optional (T31): `fab-idf-hil` (`pytest-embedded`, `tests/hil/`) or `idf.py -p PORT flash` | `cppcheck` (warning, performance, portability; errors fail) on `main/`, `components/`, `host_test/main/`. Then `fab-idf-clang-tidy`: Espressif's clang-tidy (esp-clang, only the binary and its headers kept, about 110 MB) over the firmware build's own sources from `build/compile_commands.json`, with gcc-only flags dropped. Checks are `clang-analyzer-*`, `bugprone-*` and `performance-*`, or the project's `.clang-tidy`; every finding fails (T33) |
@@ -253,7 +254,7 @@ class StackProfile(Protocol):
     def prompt_context(self) -> str: ...      # stack-specific guidance injected into goose prompts
 ```
 - Profiles are registered via the `fab.stacks` Python entry-point group, so new languages can also come from separate packages.
-  How-to: `docs/adding-a-stack.md`. Proof (T32, SC-16): `tests/fixtures/fab_stack_go_dummy`, a separate package with a `go` profile and its own `go.sh` installer, is built, installed outside the project and then listed by `fab --stacks` and `GET /stacks` (`tests/integration/test_stack_plugin.py`).
+  How-to: `docs/adding-a-stack.md`. Proof (T32, SC-16): `tests/fixtures/fab_stack_zig_dummy`, a separate package with a `zig` profile and its own `zig.sh` installer, is built, installed outside the project and then listed by `fab --stacks` and `GET /stacks` (`tests/integration/test_stack_plugin.py`).
 - Detection (T28): a committed `.fab/stack` naming an enabled stack decides alone (`.fab/.gitignore` lets that one file through). Otherwise every matching profile counts, minus the ids a match lists in its optional `supersedes` attribute (the ESP32 Python profiles supersede `python`). Exactly one match picks the stack; none or several leave the choice to planning.
 - `CheckSpec` is a *planned* check (name, kind, argv, accepted exit codes, timeout). The engine's `CheckRunner` runs it and records a `Check` on the run. Optional suites (integration/e2e) may accept "no tests collected" as a pass; the unit suite never does. A failed build check stops the remaining checks.
 - Each profile has a matching toolchain installer `deploy/toolchains/<id>.sh` used by the goose image build.
@@ -263,8 +264,8 @@ class StackProfile(Protocol):
 **Toolchains per mode**
 - `local`: uses toolchains installed on the host. `fab --doctor` reports any that are missing.
 - `docker` / `k8s`: there is still **one goose image / one goose pod**. The toolchains are chosen at build time:
-  `docker buildx build --build-arg FAB_STACKS=python,java,node,rust,esp32-micropython,esp32-circuitpython,esp32-idf,esp32-platformio`
-  (default: all). Toolchain caches (cargo, maven, npm, pip, ESP-IDF tools, PlatformIO) live on a persistent volume.
+  `docker buildx build --build-arg FAB_STACKS=python,java,node,rust,go,esp32-micropython,esp32-circuitpython,esp32-idf,esp32-platformio`
+  (default: all). Toolchain caches (cargo, go modules and build cache, maven, npm, pip, ESP-IDF tools, PlatformIO) live on a persistent volume.
   Note: an image with every toolchain is large (~6–8 GB, mostly ESP-IDF + JDK). On a Raspberry Pi, build only the stacks you need.
 - HIL in docker/k8s requires USB device passthrough (`devices: ["/dev/ttyUSB0"]` / a privileged hostPath). It is documented and off by default.
 - The goose image includes **all stacks by default** (`FAB_STACKS` empty = all). Narrow it to reduce the image size.
@@ -489,7 +490,7 @@ src/fab/
                            runs (a run waiting on a human frees its slot), heartbeat → cancel (kills goose), crash recovery
   services/tasks.py      → submit / list / answer / decide / cancel / retry for every channel; it records, the worker drives
   goose/executor.py      → GooseExecutor protocol, Local + Remote implementations
-  stacks/                → base.py (StackProfile, Check), registry.py, python.py java.py node.py rust.py
+  stacks/                → base.py (StackProfile, Check), registry.py, python.py java.py node.py rust.py go.py
                            esp32_micropython.py esp32_circuitpython.py esp32_idf.py esp32_platformio.py
   integrations/github.py  jira.py  git.py  sources.py (prompt/file/jira loaders)
   notify/notifier.py     → webhook + desktop
@@ -614,7 +615,7 @@ def branch_name(summary: str, jira_key: str | None = None) -> str:
 13. Every stack in §2a has a profile whose stack tests pass in the goose image: `passing` sample green, `failing` sample caught.
 14. Stack detection: each sample project is detected as the right stack. `--stack` overrides detection. An unsupported or missing toolchain is rejected before PLAN.
 15. An ESP32 (`esp32-idf`) task delivers source plus a `.bin` artifact downloadable via `GET /tasks/{id}/artifacts/...`. No device is flashed without `hil_flash` permission.
-16. Adding a dummy `go` profile in a test package (entry point plus installer) makes `fab --stacks` list it, with no engine changes.
+16. Adding a dummy `zig` profile in a test package (entry point plus installer) makes `fab --stacks` list it, with no engine changes.
 17. HIL (manual, with the attached ESP32): with `FAB_HIL_ENABLED=true` and `FAB_HIL_PORT` set, an `esp32-idf` task asks for `hil_flash`.
     After approval it flashes the board, runs the HIL tests, and records a `hil` check.
 18. Local destination that is an existing git repo with code: the user's checked-out branch and working tree are unchanged after a run,
