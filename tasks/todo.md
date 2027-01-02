@@ -244,6 +244,7 @@ Each stack task contains its profile, toolchain installer, `passing`/`failing` s
 ### ✅ Checkpoint 8: every success criterion met. Tag `v0.1.0`
 - Released as `v0.1.0` (2026-12-28, version bumped from 0.1.0.dev0 in the release PR) at the user's request, with the Raspberry Pi acceptance run (SC-1 to SC-18 in docker mode on the Pi, docs/acceptance.md) and Checkpoint 6 on the Pi (Jenkins) still to be checked on the real device. Jenkins was checked on 2026-12-29, except the multibranch job and `Push images` (see T33); the acceptance run is still open.
 - `v0.1.1` (2026-12-29): fixes from the Jenkins check on the Raspberry Pi (PR #11): a file on `PATH` no longer makes a missing command look like a missing workspace; more reliable CI on the Pi. The open items in T33 are unchanged.
+- `v0.1.2` (2027-01-02): Go stack (T34, PR #14): `go.mod`/`go.work` projects are built, tested and checked with go vet, gofmt, staticcheck and govulncheck; the goose image installs Go 1.27.5. Real Go task run recorded (PR #15). The open items in T33 are unchanged.
 
 ---
 
